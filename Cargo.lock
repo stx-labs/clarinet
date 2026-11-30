@@ -934,11 +934,11 @@ name = "clarity-static-cost"
 version = "4.1.0"
 dependencies = [
  "clarity",
+ "clarity-repl",
  "clarity-types",
  "indoc",
  "rstest 0.29.0",
  "stacks-common",
- "stackslib",
  "thiserror 2.0.21",
 ]
 
