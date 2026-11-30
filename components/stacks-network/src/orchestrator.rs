@@ -2203,6 +2203,19 @@ mod tests {
 
     use super::*;
 
+    /// The part of stacks-node's config file these tests read back.
+    #[derive(Deserialize)]
+    struct StacksNodeConfigFile {
+        events_observer: Vec<EventObserverConfigFile>,
+    }
+
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct EventObserverConfigFile {
+        endpoint: String,
+        events_keys: Vec<String>,
+    }
+
     fn test_orchestrator() -> (tempfile::TempDir, DevnetOrchestrator) {
         test_orchestrator_with_devnet_settings("")
     }
@@ -2308,8 +2321,8 @@ mod tests {
         ];
 
         let serialized = serialize_stacks_node_event_observers(&observers);
-        let config = stackslib::config::ConfigFile::from_str(&serialized).unwrap();
-        let parsed = config.events_observer.unwrap();
+        let config: StacksNodeConfigFile = toml::from_str(&serialized).unwrap();
+        let parsed = config.events_observer;
 
         assert_eq!(parsed.len(), 2);
         for observer in observers {
@@ -2338,11 +2351,10 @@ mod tests {
             "devnet",
             &devnet_config,
         ));
-        let config = stackslib::config::ConfigFile::from_str(&serialized).unwrap();
+        let config: StacksNodeConfigFile = toml::from_str(&serialized).unwrap();
         // the node keeps its observers in a set, so compare them in a fixed order
         let mut parsed: Vec<_> = config
             .events_observer
-            .unwrap()
             .into_iter()
             .map(|observer| (observer.endpoint, observer.events_keys))
             .collect();
