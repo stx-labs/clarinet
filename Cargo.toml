@@ -28,14 +28,14 @@ version = "4.1.0"
 # Keep dependencies sorted alphabetically
 [workspace.dependencies]
 # stacks-core git dependencies
-clarity = { git = "https://github.com/stacks-network/stacks-core.git", rev = "be32eb8c1a2a29c7313130949bc571616d7a5e68", package = "clarity", default-features = false }
-clarity-types = { git = "https://github.com/stacks-network/stacks-core.git", rev = "be32eb8c1a2a29c7313130949bc571616d7a5e68", package = "clarity-types" }
-libsigner = { git = "https://github.com/stacks-network/stacks-core.git", rev = "be32eb8c1a2a29c7313130949bc571616d7a5e68", package = "libsigner", default-features = false }
-pox-locking = { git = "https://github.com/stacks-network/stacks-core.git", rev = "be32eb8c1a2a29c7313130949bc571616d7a5e68", package = "pox-locking", default-features = false }
-stacks-codec = { git = "https://github.com/stacks-network/stacks-core.git", rev = "be32eb8c1a2a29c7313130949bc571616d7a5e68", package = "stacks-codec" }
-stacks-common = { git = "https://github.com/stacks-network/stacks-core.git", rev = "be32eb8c1a2a29c7313130949bc571616d7a5e68", package = "stacks-common", default-features = false }
-stacks-transactions = { git = "https://github.com/stacks-network/stacks-core.git", rev = "be32eb8c1a2a29c7313130949bc571616d7a5e68", package = "stacks-transactions", default-features = false }
-stackslib = { git = "https://github.com/stacks-network/stacks-core.git", rev = "be32eb8c1a2a29c7313130949bc571616d7a5e68", package = "stackslib", default-features = false }
+clarity = { git = "https://github.com/stacks-network/stacks-core.git", rev = "19bec6e88da2378c39466a78a8421a08cc34ccd9", package = "clarity", default-features = false }
+clarity-types = { git = "https://github.com/stacks-network/stacks-core.git", rev = "19bec6e88da2378c39466a78a8421a08cc34ccd9", package = "clarity-types" }
+libsigner = { git = "https://github.com/stacks-network/stacks-core.git", rev = "19bec6e88da2378c39466a78a8421a08cc34ccd9", package = "libsigner", default-features = false }
+pox-locking = { git = "https://github.com/stacks-network/stacks-core.git", rev = "19bec6e88da2378c39466a78a8421a08cc34ccd9", package = "pox-locking", default-features = false }
+stacks-codec = { git = "https://github.com/stacks-network/stacks-core.git", rev = "19bec6e88da2378c39466a78a8421a08cc34ccd9", package = "stacks-codec" }
+stacks-common = { git = "https://github.com/stacks-network/stacks-core.git", rev = "19bec6e88da2378c39466a78a8421a08cc34ccd9", package = "stacks-common", default-features = false }
+stacks-transactions = { git = "https://github.com/stacks-network/stacks-core.git", rev = "19bec6e88da2378c39466a78a8421a08cc34ccd9", package = "stacks-transactions", default-features = false }
+stackslib = { git = "https://github.com/stacks-network/stacks-core.git", rev = "19bec6e88da2378c39466a78a8421a08cc34ccd9", package = "stackslib", default-features = false }
 
 # Internal crates
 clarinet-defaults = { path = "components/clarinet-defaults" }
