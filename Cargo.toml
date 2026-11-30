@@ -58,7 +58,7 @@ crossbeam-channel = "0.5.6"
 crossterm = "0.29.0"
 divan = "0.1"
 futures = "0.3.12"
-getrandom = { version = "0.3", features = ["wasm_js"] }
+getrandom = { version = "0.4", features = ["wasm_js"] }
 indexmap = "2.13.0"
 indoc = "2.0.3"
 js-sys = "0.3.80"
@@ -86,8 +86,8 @@ thiserror = "2"
 tikv-jemallocator = "0.7.0"
 tokio = { version = "1.54.1", features = ["full"] }
 tokio-util = { version = "0.7.16", features = ["codec"] }
-toml = { version = "0.5.6", features = ["preserve_order"] }
-toml_edit = "0.22"
+toml = { version = "1.1.2", features = ["preserve_order"] }
+toml_edit = "0.25"
 wasm-bindgen = { version = "0.2.108" }
 wasm-bindgen-futures = { version = "0.4.58" }
 web-sys = { version = "0.3.85" }
