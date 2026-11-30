@@ -18,6 +18,7 @@ tokio = { workspace = true }
 
 clarity = { workspace = true, default-features = false, features = ["slog_json"] }
 libsigner = { workspace = true, optional = true }
+stacks-codec = { workspace = true }
 stackslib = { workspace = true }
 
 hiro-system-kit = { path = "../hiro-system-kit", features = ["log"] }
