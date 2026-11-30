@@ -2203,8 +2203,10 @@ mod tests {
 
     use super::*;
 
-    /// The part of stacks-node's config file these tests read back.
+    /// The part of stacks-node's config file these tests read back. Like the node,
+    /// it rejects unknown fields.
     #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
     struct StacksNodeConfigFile {
         events_observer: Vec<EventObserverConfigFile>,
     }
@@ -2352,7 +2354,7 @@ mod tests {
             &devnet_config,
         ));
         let config: StacksNodeConfigFile = toml::from_str(&serialized).unwrap();
-        // the node keeps its observers in a set, so compare them in a fixed order
+        // order means nothing to the node, which keeps its observers in a set
         let mut parsed: Vec<_> = config
             .events_observer
             .into_iter()
