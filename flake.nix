@@ -49,20 +49,6 @@
             };
           };
 
-          preBuild =
-            let
-              versionsToml = pkgs.writeText "versions.toml" ''
-                stacks_node_version = "0.0.0.0.1"
-                stacks_signer_version = "0.0.0.0.1.0"
-              '';
-            in
-            # Minimal versions.toml for stacks-common build script
-            # The build.rs in stacks-common expects it at ../versions.toml
-            # relative to the stacks-common crate in the cargo vendor directory
-            ''
-              cp ${versionsToml} "$NIX_BUILD_TOP/cargo-vendor-dir/versions.toml"
-            '';
-
           nativeBuildInputs = [
             pkgs.pkg-config
           ];
