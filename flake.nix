@@ -37,7 +37,7 @@
 
         # Hash for clarity git dependency - update this when Cargo.lock changes
         # Run `nix run .#check-git-dependencies-hash` to verify or get the new hash
-        clarityHash = "sha256-FH989VxPqOw26YCzVlW2VEFzGM7KyTWkg4Yq9HcYbwI=";
+        clarityHash = "sha256-L7hWsZQjcdI6MS0LfQnhUcuUV13AFWVwRVa9acbLRL4=";
 
         clarinet = rustPlatform.buildRustPackage {
           inherit pname version;
@@ -48,20 +48,6 @@
               "clarity-0.0.1" = clarityHash;
             };
           };
-
-          preBuild =
-            let
-              versionsToml = pkgs.writeText "versions.toml" ''
-                stacks_node_version = "0.0.0.0.1"
-                stacks_signer_version = "0.0.0.0.1.0"
-              '';
-            in
-            # Minimal versions.toml for stacks-common build script
-            # The build.rs in stacks-common expects it at ../versions.toml
-            # relative to the stacks-common crate in the cargo vendor directory
-            ''
-              cp ${versionsToml} "$NIX_BUILD_TOP/cargo-vendor-dir/versions.toml"
-            '';
 
           nativeBuildInputs = [
             pkgs.pkg-config
