@@ -10,6 +10,8 @@ use serde::Deserialize;
 use serde::Serialize;
 use serde_json::json;
 use stacks_codec::transaction::{StacksTransaction, TransactionPayload};
+use stacks_common::types::chainstate::BurnchainHeaderHash;
+use stacks_common::util::serde_serializers::prefix_hex;
 
 #[derive(Clone, Debug)]
 pub enum RpcError {
@@ -125,8 +127,8 @@ pub struct FeeEstimation {
 
 #[derive(Deserialize, Debug, Clone)]
 pub struct Sortition {
-    pub burn_block_hash: String,
-    pub burn_block_height: u32,
+    #[serde(with = "prefix_hex")]
+    pub burn_block_hash: BurnchainHeaderHash,
 }
 
 impl StacksRpc {

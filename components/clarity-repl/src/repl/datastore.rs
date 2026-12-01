@@ -321,8 +321,7 @@ impl ClarityDatastore {
 
     fn new_with_remote_data(remote_network_info: RemoteNetworkInfo, client: HttpClient) -> Self {
         let height = remote_network_info.initial_height;
-        let path = format!("/extended/v3/blocks/{height}");
-        let block = client.fetch_block(&path);
+        let block = client.fetch_block_at_height(height);
         let sortition = client.fetch_sortition(block.burn_block_height);
         let block_cache = HashMap::from([(block.index_block_hash.clone(), block.clone())]);
         let sortition_cache = HashMap::from([(block.burn_block_hash, sortition)]);
@@ -469,8 +468,7 @@ impl ClarityDatastore {
         }
     }
 
-    fn fetch_block(&mut self, url: &str) -> Block {
-        let block = self.client.fetch_block(url);
+    fn cache_block(&mut self, block: Block) -> Block {
         self.remote_block_info_cache
             .borrow_mut()
             .insert(block.index_block_hash.clone(), block.clone());
@@ -498,14 +496,16 @@ impl ClarityDatastore {
         if let Some(hash) = self.chain_tip_at_height.get(&height) {
             return self.get_remote_block_info_from_hash(&hash.clone());
         }
-        self.fetch_block(&format!("/extended/v3/blocks/{height}"))
+        let block = self.client.fetch_block_at_height(height);
+        self.cache_block(block)
     }
 
     fn get_remote_block_info_from_hash(&mut self, hash: &StacksBlockId) -> Block {
         if let Some(cached) = self.remote_block_info_cache.borrow().get(hash) {
             return cached.clone();
         }
-        self.fetch_block(&format!("/extended/v3/blocks/0x{hash}"))
+        let block = self.client.fetch_block_by_hash(hash);
+        self.cache_block(block)
     }
 
     fn get_remote_chaintip(&mut self) -> String {

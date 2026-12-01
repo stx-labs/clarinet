@@ -1051,10 +1051,8 @@ fn fund_accounts(
 
     let sortition = stacks_rpc
         .call_with_retry(|client| client.get_sortition(burn_height_number), 5)
-        .map_err(|e| format!("Failed to retrieve burn block: {e}"))?;
-    let burn_block_hash =
-        ClarityValue::buff_from(hex_bytes(&sortition.burn_block_hash.replace("0x", "")).unwrap())
-            .unwrap();
+        .map_err(|e| format!("Failed to retrieve sortition: {e}"))?;
+    let burn_block_hash = ClarityValue::buff_from(sortition.burn_block_hash.0.to_vec()).unwrap();
 
     let mut deployer_nonce = stacks_rpc
         .call_with_retry(|client| client.get_nonce(&deployer.stx_address), 5)

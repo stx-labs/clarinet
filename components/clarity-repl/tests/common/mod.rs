@@ -39,7 +39,7 @@ pub fn mock_node(network_id: u32) -> (ServerGuard, ApiUrl) {
         ))
         .create();
 
-    // `Session::new` resolves the block at `initial_height`; `fetch_block`
+    // `Session::new` resolves the block at `initial_height`; `fetch_block_at_height`
     // unwraps, so it has to be served.
     let block = serde_json::json!({
         "height": MOCK_TIP_HEIGHT,

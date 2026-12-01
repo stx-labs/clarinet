@@ -125,14 +125,14 @@ pub async fn retrieve_contract(
     ))
 }
 
-#[derive(Deserialize, Debug, Clone)]
+#[derive(Deserialize, Debug)]
 struct Contract {
     source_code: String,
     block: ContractBlock,
     clarity_version: Option<u8>,
 }
 
-#[derive(Deserialize, Debug, Clone)]
+#[derive(Deserialize, Debug)]
 struct ContractBlock {
     height: u32,
 }

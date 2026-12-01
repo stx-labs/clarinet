@@ -204,7 +204,6 @@ pub struct Sortition {
 
 #[derive(Clone, Debug, Deserialize)]
 #[serde(from = "BlockResponse")]
-#[allow(dead_code)]
 pub struct Block {
     pub height: u32,
     pub burn_block_height: u32,
@@ -226,11 +225,11 @@ struct BlockResponse {
     hash: BlockHeaderHash,
     #[serde(deserialize_with = "deserialize_stacks_block_id")]
     index_hash: StacksBlockId,
-    bitcoin_block: BitcoinBlockResponse,
+    bitcoin_block: BitcoinBlock,
 }
 
 #[derive(Deserialize)]
-struct BitcoinBlockResponse {
+struct BitcoinBlock {
     height: u32,
     time: u64,
     #[serde(deserialize_with = "deserialize_burnchain_header_hash")]
@@ -311,8 +310,17 @@ impl HttpClient {
             .and_then(|hash| BurnchainHeaderHash::from_hex(hash.trim_start_matches("0x")).ok())
     }
 
-    pub fn fetch_block(&self, url: &str) -> Block {
-        self.get::<Block>(url).unwrap()
+    pub fn fetch_block_at_height(&self, height: u32) -> Block {
+        self.fetch_block(&height.to_string())
+    }
+
+    pub fn fetch_block_by_hash(&self, index_block_hash: &StacksBlockId) -> Block {
+        self.fetch_block(&format!("0x{index_block_hash}"))
+    }
+
+    fn fetch_block(&self, height_or_hash: &str) -> Block {
+        self.get::<Block>(&format!("/extended/v3/blocks/{height_or_hash}"))
+            .unwrap()
     }
 
     pub fn fetch_clarity_data(&self, path: &str) -> Result<Option<String>, VmExecutionError> {
@@ -506,9 +514,22 @@ mod tests {
             .with_header("content-type", "application/json")
             .with_body(body)
             .create();
+        let _ = server
+            .mock(
+                "GET",
+                "/extended/v3/blocks/0xa246be7256de49aa6923074a53507a839b2ba356f8809f8e7448c87b5c1891e9",
+            )
+            .with_status(200)
+            .with_header("content-type", "application/json")
+            .with_body(body)
+            .create();
 
         let client = HttpClient::new(ApiUrl(server.url()));
-        let block = client.fetch_block("/extended/v3/blocks/556946");
+        let block = client.fetch_block_at_height(556946);
+        assert_eq!(
+            client.fetch_block_by_hash(&block.index_block_hash).height,
+            556946
+        );
         assert_eq!(block.height, 556946);
         assert_eq!(block.burn_block_height, 882262);
         assert_eq!(block.tenure_height, 184037);
@@ -615,7 +636,7 @@ mod tests {
     fn test_http_client_error() {
         let mut server = mockito::Server::new();
         let _ = server
-            .mock("GET", "/extended/v3/blocks/9999999999999")
+            .mock("GET", "/extended/v3/blocks/999999999")
             .with_status(404)
             .with_header("content-type", "application/json")
             .with_body(r#"{"statusCode":404,"error":"Not Found","message":"Block not found"}"#)
@@ -623,6 +644,6 @@ mod tests {
 
         let client = HttpClient::new(ApiUrl(server.url()));
 
-        let _block = client.fetch_block("/extended/v3/blocks/9999999999999");
+        let _block = client.fetch_block_at_height(999_999_999);
     }
 }
