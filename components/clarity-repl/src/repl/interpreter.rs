@@ -8,12 +8,14 @@ use clarity::types::StacksEpochId;
 use clarity::vm::analysis::errors::RuntimeCheckErrorKind;
 use clarity::vm::analysis::{AnalysisDatabase, ContractAnalysis};
 use clarity::vm::ast::{build_ast, build_ast_with_diagnostics, ContractAST};
+use clarity::vm::callables::DefineType;
 use clarity::vm::clarity::{
     handle_clarity_analysis_error, handle_clarity_runtime_error, ClarityConnection, ClarityError,
     TransactionConfig, TransactionConnection,
 };
 use clarity::vm::contexts::{
-    CallStack, ContractContext, ExecutionState, GlobalContext, InvocationContext, LocalContext,
+    CallStack, CalleeFilter, ContractContext, ExecutionState, GlobalContext, InvocationContext,
+    LocalContext,
 };
 use clarity::vm::contracts::Contract;
 use clarity::vm::costs::{ExecutionCost, LimitedCostTracker};
@@ -224,7 +226,7 @@ pub(super) fn public_function_args(context: &ContractContext) -> BTreeMap<String
     context
         .functions
         .iter()
-        .filter(|(_, function)| function.is_public())
+        .filter(|(_, function)| function.define_type != DefineType::Private)
         .map(|(name, function)| {
             let args = function
                 .get_arguments()
@@ -1092,7 +1094,7 @@ impl ClarityInterpreter {
                                 &contract_id,
                                 &method,
                                 args,
-                                false,
+                                CalleeFilter::PublicOrReadOnly,
                             )?;
 
                             #[cfg(not(target_arch = "wasm32"))]
@@ -1518,7 +1520,6 @@ impl ClarityInterpreter {
                                             contract_id,
                                             method,
                                             args,
-                                            false,
                                         )
                                     },
                                 )
@@ -1603,14 +1604,14 @@ impl ClarityInterpreter {
             };
 
             match allow_private {
-                true => env.execute_contract_allow_private(
+                true => env.execute_contract_allow_private(&invoke_ctx, contract_id, method, args),
+                false => env.execute_contract(
                     &invoke_ctx,
                     contract_id,
                     method,
                     args,
-                    false,
+                    CalleeFilter::PublicOrReadOnly,
                 ),
-                false => env.execute_contract(&invoke_ctx, contract_id, method, args, false),
             }
         });
 
