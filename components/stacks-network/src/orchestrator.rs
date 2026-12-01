@@ -2203,7 +2203,7 @@ mod tests {
 
     use super::*;
 
-    /// The part of stacks-node's config file these tests read back. Like the node,
+    /// The part of stackslib's `ConfigFile` these tests read back. Like the node,
     /// it rejects unknown fields.
     #[derive(Deserialize)]
     #[serde(deny_unknown_fields)]
@@ -2211,11 +2211,17 @@ mod tests {
         events_observer: Vec<EventObserverConfigFile>,
     }
 
+    /// Mirrors stackslib's `EventObserverConfigFile`. Check it against the
+    /// original when bumping stacks-core.
     #[derive(Deserialize)]
     #[serde(deny_unknown_fields)]
+    #[expect(dead_code, reason = "the optional keys are only parsed")]
     struct EventObserverConfigFile {
         endpoint: String,
         events_keys: Vec<String>,
+        timeout_ms: Option<u64>,
+        disable_retries: Option<bool>,
+        disable_contract_interface: Option<bool>,
     }
 
     fn test_orchestrator() -> (tempfile::TempDir, DevnetOrchestrator) {
