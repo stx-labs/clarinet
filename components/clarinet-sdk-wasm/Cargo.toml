@@ -27,7 +27,6 @@ clarinet-defaults = { workspace = true }
 clarinet-files = { path = "../clarinet-files", default-features = false }
 clarity-repl = { path = "../clarity-repl", default-features = false }
 clarinet-deployments = { path = "../clarinet-deployments", default-features = false }
-getrandom = { workspace = true }
 
 [dev-dependencies]
 wasm-bindgen-test = "0.3.0"
