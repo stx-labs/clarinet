@@ -37,7 +37,7 @@
 
         # Hash for clarity git dependency - update this when Cargo.lock changes
         # Run `nix run .#check-git-dependencies-hash` to verify or get the new hash
-        clarityHash = "sha256-FH989VxPqOw26YCzVlW2VEFzGM7KyTWkg4Yq9HcYbwI=";
+        clarityHash = "sha256-k0bFOeG6/3IomPSXnoxCnrRCL1WWIXLaKjGxM7n3w8g=";
 
         clarinet = rustPlatform.buildRustPackage {
           inherit pname version;
