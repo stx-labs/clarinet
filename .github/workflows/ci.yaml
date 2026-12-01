@@ -93,6 +93,9 @@ jobs:
       - name: Run clippy
         run: cargo clippy --workspace --tests --exclude clarinet-sdk-wasm
 
+      - name: Run clippy (stacks-signers feature)
+        run: cargo clippy --package observer --features stacks-signers --tests
+
   cargo_test:
     name: Run cargo tests
     runs-on: ${{ matrix.os }}
