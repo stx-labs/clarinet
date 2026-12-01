@@ -321,7 +321,7 @@ impl ClarityDatastore {
 
     fn new_with_remote_data(remote_network_info: RemoteNetworkInfo, client: HttpClient) -> Self {
         let height = remote_network_info.initial_height;
-        let path = format!("/extended/v2/blocks/{height}");
+        let path = format!("/extended/v3/blocks/{height}");
         let block = client.fetch_block(&path);
         let sortition = client.fetch_sortition(block.burn_block_height);
         let block_cache = HashMap::from([(block.index_block_hash.clone(), block.clone())]);
@@ -498,14 +498,14 @@ impl ClarityDatastore {
         if let Some(hash) = self.chain_tip_at_height.get(&height) {
             return self.get_remote_block_info_from_hash(&hash.clone());
         }
-        self.fetch_block(&format!("/extended/v2/blocks/{height}"))
+        self.fetch_block(&format!("/extended/v3/blocks/{height}"))
     }
 
     fn get_remote_block_info_from_hash(&mut self, hash: &StacksBlockId) -> Block {
         if let Some(cached) = self.remote_block_info_cache.borrow().get(hash) {
             return cached.clone();
         }
-        self.fetch_block(&format!("/extended/v2/blocks/{hash}"))
+        self.fetch_block(&format!("/extended/v3/blocks/0x{hash}"))
     }
 
     fn get_remote_chaintip(&mut self) -> String {
@@ -1579,25 +1579,27 @@ mod tests {
         #[rustfmt::skip]
         let blocks_body = indoc!(r#"
             {
-                "canonical": true,
                 "height": 10,
                 "hash": "0xaff3b535a135348ed00023ec1bdc3da9005253a9ce80a4906ade03ea6685d342",
-                "block_time": 1735934294,
-                "block_time_iso": "2025-01-03T19:58:14.000Z",
+                "index_hash": "0x201cf66636e693d95998b40ddd0cbe038432806046eed11866052f15a9fa8fc5",
+                "time": 1735934294,
+                "time_iso": "2025-01-03T19:58:14.000Z",
                 "tenure_height": 10,
-                "index_block_hash": "0x201cf66636e693d95998b40ddd0cbe038432806046eed11866052f15a9fa8fc5",
-                "parent_block_hash": "0x94c3d8f56ed2e1093f26089572af9cc5d5b097d461dcc184196f1ee2070de063",
-                "parent_index_block_hash": "0x1969bdddb9902162f5fdd2ff49cabb30300a9819c89bedd4c27fed82f8c9cf4b",
-                "burn_block_time": 1735451504,
-                "burn_block_time_iso": "2024-12-29T05:51:44.000Z",
-                "burn_block_hash": "0x57f3e2bd4519e4263353bf6b7614a9cee7f2d36fe61409852d42e41afe5e6cad",
-                "burn_block_height": 798,
-                "miner_txid": "0x5fb426cf9eb4577b545bd731634886d5bd5c9d40d573e2cdb95100f483913491",
-                "tx_count": 2
+                "tx_count": 2,
+                "bitcoin_block": {
+                    "height": 798,
+                    "hash": "0x57f3e2bd4519e4263353bf6b7614a9cee7f2d36fe61409852d42e41afe5e6cad",
+                    "time": 1735451504,
+                    "time_iso": "2024-12-29T05:51:44.000Z"
+                },
+                "parent_block": {
+                    "hash": "0x94c3d8f56ed2e1093f26089572af9cc5d5b097d461dcc184196f1ee2070de063",
+                    "index_hash": "0x1969bdddb9902162f5fdd2ff49cabb30300a9819c89bedd4c27fed82f8c9cf4b"
+                }
             }
         "#);
         let _ = server
-            .mock("GET", "/extended/v2/blocks/10")
+            .mock("GET", "/extended/v3/blocks/10")
             .with_status(200)
             .with_header("content-type", "application/json")
             .with_body(blocks_body)

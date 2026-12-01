@@ -224,7 +224,7 @@ mod tests {
         server
             .mock(
                 "GET",
-                "/extended/v1/contract/ST1PQHQKV0RJXZFY1DGX8MNSNYVE3VGZJSRTPGZGM.missing",
+                "/extended/v3/smart-contracts/ST1PQHQKV0RJXZFY1DGX8MNSNYVE3VGZJSRTPGZGM.missing?include=source_code",
             )
             .with_status(404)
             .create_async()
@@ -232,19 +232,19 @@ mod tests {
         server
             .mock(
                 "GET",
-                "/extended/v1/contract/ST1PQHQKV0RJXZFY1DGX8MNSNYVE3VGZJSRTPGZGM.other",
+                "/extended/v3/smart-contracts/ST1PQHQKV0RJXZFY1DGX8MNSNYVE3VGZJSRTPGZGM.other?include=source_code",
             )
             .with_status(200)
-            .with_body(r#"{"source_code": "(define-read-only (b) u2)", "block_height": 1}"#)
+            .with_body(r#"{"source_code": "(define-read-only (b) u2)", "block": {"height": 1}}"#)
             .create_async()
             .await;
         server
             .mock(
                 "GET",
-                "/extended/v1/contract/ST1PQHQKV0RJXZFY1DGX8MNSNYVE3VGZJSRTPGZGM.same",
+                "/extended/v3/smart-contracts/ST1PQHQKV0RJXZFY1DGX8MNSNYVE3VGZJSRTPGZGM.same?include=source_code",
             )
             .with_status(200)
-            .with_body(r#"{"source_code": "(define-read-only (a) u1)", "block_height": 1}"#)
+            .with_body(r#"{"source_code": "(define-read-only (a) u1)", "block": {"height": 1}}"#)
             .create_async()
             .await;
 
@@ -320,13 +320,13 @@ mod tests {
         server
             .mock(
                 "GET",
-                "/extended/v1/contract/ST1PQHQKV0RJXZFY1DGX8MNSNYVE3VGZJSRTPGZGM.wrapper",
+                "/extended/v3/smart-contracts/ST1PQHQKV0RJXZFY1DGX8MNSNYVE3VGZJSRTPGZGM.wrapper?include=source_code",
             )
             .with_status(200)
             .with_body(
                 serde_json::json!({
                     "source_code": "(contract-call? 'ST1PQHQKV0RJXZFY1DGX8MNSNYVE3VGZJSRTPGZGM.base f)",
-                    "block_height": 1
+                    "block": { "height": 1 }
                 })
                 .to_string(),
             )

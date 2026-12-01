@@ -203,6 +203,7 @@ pub struct Sortition {
 }
 
 #[derive(Clone, Debug, Deserialize)]
+#[serde(from = "BlockResponse")]
 #[allow(dead_code)]
 pub struct Block {
     pub height: u32,
@@ -210,12 +211,45 @@ pub struct Block {
     pub tenure_height: u32,
     pub block_time: u64,
     pub burn_block_time: u64,
-    #[serde(deserialize_with = "deserialize_block_header_hash")]
     pub hash: BlockHeaderHash,
-    #[serde(deserialize_with = "deserialize_stacks_block_id")]
     pub index_block_hash: StacksBlockId,
-    #[serde(deserialize_with = "deserialize_burnchain_header_hash")]
     pub burn_block_hash: BurnchainHeaderHash,
+}
+
+/// Body of `GET /extended/v3/blocks/{height_or_hash}`.
+#[derive(Deserialize)]
+struct BlockResponse {
+    height: u32,
+    tenure_height: u32,
+    time: u64,
+    #[serde(deserialize_with = "deserialize_block_header_hash")]
+    hash: BlockHeaderHash,
+    #[serde(deserialize_with = "deserialize_stacks_block_id")]
+    index_hash: StacksBlockId,
+    bitcoin_block: BitcoinBlockResponse,
+}
+
+#[derive(Deserialize)]
+struct BitcoinBlockResponse {
+    height: u32,
+    time: u64,
+    #[serde(deserialize_with = "deserialize_burnchain_header_hash")]
+    hash: BurnchainHeaderHash,
+}
+
+impl From<BlockResponse> for Block {
+    fn from(block: BlockResponse) -> Self {
+        Self {
+            height: block.height,
+            burn_block_height: block.bitcoin_block.height,
+            tenure_height: block.tenure_height,
+            block_time: block.time,
+            burn_block_time: block.bitcoin_block.time,
+            hash: block.hash,
+            index_block_hash: block.index_hash,
+            burn_block_hash: block.bitcoin_block.hash,
+        }
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -266,15 +300,15 @@ impl HttpClient {
     }
 
     fn fetch_burn_block_hash(&self, burn_height: u32) -> Option<BurnchainHeaderHash> {
+        // `hash` is null for a height above the Bitcoin tip.
         #[derive(Deserialize)]
-        struct BurnBlockResponse {
-            burn_block_hash: String,
+        struct BitcoinBlockResponse {
+            hash: Option<String>,
         }
-        self.get::<BurnBlockResponse>(&format!("/extended/v2/burn-blocks/{burn_height}"))
+        self.get::<BitcoinBlockResponse>(&format!("/extended/v3/bitcoin-blocks/{burn_height}"))
             .ok()
-            .and_then(|r| {
-                BurnchainHeaderHash::from_hex(r.burn_block_hash.trim_start_matches("0x")).ok()
-            })
+            .and_then(|block| block.hash)
+            .and_then(|hash| BurnchainHeaderHash::from_hex(hash.trim_start_matches("0x")).ok())
     }
 
     pub fn fetch_block(&self, url: &str) -> Block {
@@ -400,37 +434,42 @@ mod tests {
         #[rustfmt::skip]
         let body = indoc!(r#"
             {
-                "canonical": true,
                 "height": 556946,
                 "hash": "0x70526983b920b31d5e0d65750033a4dc2f328f31a3ffeb1f8780bfb164d50502",
-                "block_time": 1738667305,
-                "block_time_iso": "2025-02-04T11:08:25.000Z",
+                "index_hash": "0xa246be7256de49aa6923074a53507a839b2ba356f8809f8e7448c87b5c1891e9",
+                "time": 1738667305,
+                "time_iso": "2025-02-04T11:08:25.000Z",
                 "tenure_height": 184037,
-                "index_block_hash": "0xa246be7256de49aa6923074a53507a839b2ba356f8809f8e7448c87b5c1891e9",
-                "parent_block_hash": "0x06dd38d5315c133b08cefdedb5c51f2e91fd8a0474e07b3d1a740c19bc21842e",
-                "parent_index_block_hash": "0x1d39f5eb45aa0e78cc256ea6ed180dcb9e8c87bea11ecf8102ef9bced5f3f73b",
-                "burn_block_time": 1738666756,
-                "burn_block_time_iso": "2025-02-04T10:59:16.000Z",
-                "burn_block_hash": "0x000000000000000000012f34a6727bf7dc9ceae203022cb14a3b37fe8de0e6ad",
-                "burn_block_height": 882262,
-                "miner_txid": "0x2ca4c7f6d36f32f3c2f1c5ebae3816690a9ba2258c38ef6a4494d315873a0448",
                 "tx_count": 1,
-                "execution_cost_read_count": 0,
-                "execution_cost_read_length": 0,
-                "execution_cost_runtime": 0,
-                "execution_cost_write_count": 0,
-                "execution_cost_write_length": 0
+                "bitcoin_block": {
+                    "height": 882262,
+                    "hash": "0x000000000000000000012f34a6727bf7dc9ceae203022cb14a3b37fe8de0e6ad",
+                    "time": 1738666756,
+                    "time_iso": "2025-02-04T10:59:16.000Z"
+                },
+                "parent_block": {
+                    "hash": "0x06dd38d5315c133b08cefdedb5c51f2e91fd8a0474e07b3d1a740c19bc21842e",
+                    "index_hash": "0x1d39f5eb45aa0e78cc256ea6ed180dcb9e8c87bea11ecf8102ef9bced5f3f73b"
+                },
+                "size": 233,
+                "execution_cost": {
+                    "read_count": 0,
+                    "read_length": 0,
+                    "runtime": 0,
+                    "write_count": 0,
+                    "write_length": 0
+                }
             }
         "#);
         let _ = server
-            .mock("GET", "/extended/v2/blocks/556946")
+            .mock("GET", "/extended/v3/blocks/556946")
             .with_status(200)
             .with_header("content-type", "application/json")
             .with_body(body)
             .create();
 
         let client = HttpClient::new(ApiUrl(server.url()));
-        let block = client.fetch_block("/extended/v2/blocks/556946");
+        let block = client.fetch_block("/extended/v3/blocks/556946");
         assert_eq!(block.height, 556946);
         assert_eq!(block.burn_block_height, 882262);
         assert_eq!(block.tenure_height, 184037);
@@ -537,7 +576,7 @@ mod tests {
     fn test_http_client_error() {
         let mut server = mockito::Server::new();
         let _ = server
-            .mock("GET", "/extended/v2/blocks/9999999999999")
+            .mock("GET", "/extended/v3/blocks/9999999999999")
             .with_status(404)
             .with_header("content-type", "application/json")
             .with_body(r#"{"statusCode":404,"error":"Not Found","message":"Block not found"}"#)
@@ -545,6 +584,6 @@ mod tests {
 
         let client = HttpClient::new(ApiUrl(server.url()));
 
-        let _block = client.fetch_block("/extended/v2/blocks/9999999999999");
+        let _block = client.fetch_block("/extended/v3/blocks/9999999999999");
     }
 }

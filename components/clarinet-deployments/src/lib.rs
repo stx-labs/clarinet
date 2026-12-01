@@ -2644,26 +2644,31 @@ mod tests {
 
     const REMOTE_BLOCK: &str = indoc! {r#"
         {
-            "canonical": true,
             "height": 556946,
             "hash": "0x70526983b920b31d5e0d65750033a4dc2f328f31a3ffeb1f8780bfb164d50502",
-            "block_time": 1738667305,
-            "block_time_iso": "2025-02-04T11:08:25.000Z",
+            "index_hash": "0xa246be7256de49aa6923074a53507a839b2ba356f8809f8e7448c87b5c1891e9",
+            "time": 1738667305,
+            "time_iso": "2025-02-04T11:08:25.000Z",
             "tenure_height": 184037,
-            "index_block_hash": "0xa246be7256de49aa6923074a53507a839b2ba356f8809f8e7448c87b5c1891e9",
-            "parent_block_hash": "0x06dd38d5315c133b08cefdedb5c51f2e91fd8a0474e07b3d1a740c19bc21842e",
-            "parent_index_block_hash": "0x1d39f5eb45aa0e78cc256ea6ed180dcb9e8c87bea11ecf8102ef9bced5f3f73b",
-            "burn_block_time": 1738666756,
-            "burn_block_time_iso": "2025-02-04T10:59:16.000Z",
-            "burn_block_hash": "0x000000000000000000012f34a6727bf7dc9ceae203022cb14a3b37fe8de0e6ad",
-            "burn_block_height": 882262,
-            "miner_txid": "0x2ca4c7f6d36f32f3c2f1c5ebae3816690a9ba2258c38ef6a4494d315873a0448",
             "tx_count": 1,
-            "execution_cost_read_count": 0,
-            "execution_cost_read_length": 0,
-            "execution_cost_runtime": 0,
-            "execution_cost_write_count": 0,
-            "execution_cost_write_length": 0
+            "bitcoin_block": {
+                "height": 882262,
+                "hash": "0x000000000000000000012f34a6727bf7dc9ceae203022cb14a3b37fe8de0e6ad",
+                "time": 1738666756,
+                "time_iso": "2025-02-04T10:59:16.000Z"
+            },
+            "parent_block": {
+                "hash": "0x06dd38d5315c133b08cefdedb5c51f2e91fd8a0474e07b3d1a740c19bc21842e",
+                "index_hash": "0x1d39f5eb45aa0e78cc256ea6ed180dcb9e8c87bea11ecf8102ef9bced5f3f73b"
+            },
+            "size": 233,
+            "execution_cost": {
+                "read_count": 0,
+                "read_length": 0,
+                "runtime": 0,
+                "write_count": 0,
+                "write_length": 0
+            }
         }
     "#};
 
@@ -2721,7 +2726,7 @@ mod tests {
             .expect(2)
             .create();
         let _block = server
-            .mock("GET", "/extended/v2/blocks/556946")
+            .mock("GET", "/extended/v3/blocks/556946")
             .with_status(200)
             .with_header("content-type", "application/json")
             .with_body(REMOTE_BLOCK)

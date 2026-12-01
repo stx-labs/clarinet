@@ -1009,14 +1009,14 @@ fn fund_genesis_account(
 
     let accounts_moved = accounts.to_vec();
     let devnet_event_tx_moved = devnet_event_tx.clone();
-    let stacks_api_host_moved = services_map_hosts.stacks_api_host.clone();
+    let stacks_node_host_moved = services_map_hosts.stacks_node_host.clone();
     let boot_completed_moved = Arc::clone(boot_completed);
 
     let _ = hiro_system_kit::thread_named("sBTC funding handler").spawn(move || {
         while !boot_completed_moved.load(Ordering::SeqCst) {
             std::thread::sleep(std::time::Duration::from_secs(3));
         }
-        let stacks_rpc = StacksRpc::new(&format!("http://{stacks_api_host_moved}"));
+        let stacks_rpc = StacksRpc::new(&format!("http://{stacks_node_host_moved}"));
         if let Err(e) = fund_accounts(
             &stacks_rpc,
             &deployer,
@@ -1049,11 +1049,11 @@ fn fund_accounts(
     let burn_height_number = info.burn_block_height as u32;
     let burn_height = ClarityValue::UInt(burn_height_number.into());
 
-    let burn_block = stacks_rpc
-        .call_with_retry(|client| client.get_burn_block(burn_height_number), 5)
+    let sortition = stacks_rpc
+        .call_with_retry(|client| client.get_sortition(burn_height_number), 5)
         .map_err(|e| format!("Failed to retrieve burn block: {e}"))?;
     let burn_block_hash =
-        ClarityValue::buff_from(hex_bytes(&burn_block.burn_block_hash.replace("0x", "")).unwrap())
+        ClarityValue::buff_from(hex_bytes(&sortition.burn_block_hash.replace("0x", "")).unwrap())
             .unwrap();
 
     let mut deployer_nonce = stacks_rpc
@@ -1705,9 +1705,8 @@ mod test_rpc_client {
 
     fn test_services_map_hosts(mock_url: &str) -> ServicesMapHosts {
         ServicesMapHosts {
-            stacks_api_host: mock_url.trim_prefix("http://").to_string(),
-            // only stacks_node is called
-            stacks_node_host: mock_url.to_string(),
+            stacks_api_host: "localhost".to_string(),
+            stacks_node_host: mock_url.trim_prefix("http://").to_string(),
             bitcoin_node_host: "localhost".to_string(),
             bitcoin_explorer_host: "localhost".to_string(),
             stacks_explorer_host: "localhost".to_string(),
@@ -1743,7 +1742,7 @@ mod test_rpc_client {
             stacks_tip_height: 47,
             ..Default::default()
         });
-        let burn_block_mock = stacks_rpc.get_burn_block_mock(100);
+        let sortition_mock = stacks_rpc.get_sortition_mock(100);
         let nonce_mock = stacks_rpc.get_nonce_mock(TEST_DEPLOYER_ADDRESS, 0);
 
         let (devnet_event_tx, devnet_event_rx) = channel();
@@ -1769,7 +1768,7 @@ mod test_rpc_client {
         deposit_contract_mock.assert();
         balance_mock.assert();
         info_mock.assert();
-        burn_block_mock.assert();
+        sortition_mock.assert();
         nonce_mock.assert();
     }
 
@@ -1786,7 +1785,7 @@ mod test_rpc_client {
             stacks_tip_height: 47,
             ..Default::default()
         });
-        let _burn_block = stacks_rpc.get_burn_block_mock(100);
+        let _sortition = stacks_rpc.get_sortition_mock(100);
         let _nonce = stacks_rpc.get_nonce_mock(TEST_DEPLOYER_ADDRESS, 0);
         let shortfall_mock = stacks_rpc.tx_carrying_amount_mock(60_000_000, "0xdeadbeef");
 
@@ -1824,7 +1823,7 @@ mod test_rpc_client {
             stacks_tip_height: 47,
             ..Default::default()
         });
-        let _burn_block = stacks_rpc.get_burn_block_mock(100);
+        let _sortition = stacks_rpc.get_sortition_mock(100);
         let _nonce = stacks_rpc.get_nonce_mock(TEST_DEPLOYER_ADDRESS, 0);
         let broadcast_mock = stacks_rpc.get_tx_mock("0xdeadbeef").expect(0);
 
@@ -1865,7 +1864,7 @@ mod test_rpc_client {
             stacks_tip_height: 47,
             ..Default::default()
         });
-        let _burn_block = stacks_rpc.get_burn_block_mock(100);
+        let _sortition = stacks_rpc.get_sortition_mock(100);
         let _nonce = stacks_rpc.get_nonce_mock(TEST_DEPLOYER_ADDRESS, 0);
         let broadcast_mock = stacks_rpc.get_tx_mock("0xdeadbeef").expect(0);
 
@@ -1900,7 +1899,7 @@ mod test_rpc_client {
             stacks_tip_height: 47,
             ..Default::default()
         });
-        let _burn_block = stacks_rpc.get_burn_block_mock(100);
+        let _sortition = stacks_rpc.get_sortition_mock(100);
         let _nonce = stacks_rpc.get_nonce_mock(TEST_DEPLOYER_ADDRESS, 0);
         // No balance mock: the read fails, so no deposit may be broadcast.
         let broadcast_mock = stacks_rpc.get_tx_mock("0xdeadbeef").expect(0);
@@ -1962,7 +1961,7 @@ mod test_rpc_client {
             stacks_tip_height: 47,
             ..Default::default()
         });
-        let burn_block_mock = stacks_rpc.get_burn_block_mock(100);
+        let sortition_mock = stacks_rpc.get_sortition_mock(100);
         let nonce_mock = stacks_rpc.get_nonce_mock(TEST_DEPLOYER_ADDRESS, 0);
         let balance_mock = stacks_rpc.sbtc_balance_mock(TEST_DEPLOYER_ADDRESS, 0);
         let deposit_contract_mock =
@@ -2000,7 +1999,7 @@ mod test_rpc_client {
         deposit_contract_mock.assert();
         balance_mock.assert();
         nonce_mock.assert();
-        burn_block_mock.assert();
+        sortition_mock.assert();
         tx_mock.assert();
     }
 }
