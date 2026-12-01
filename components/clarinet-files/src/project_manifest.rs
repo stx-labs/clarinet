@@ -668,7 +668,12 @@ mod tests {
                 "check-checker was removed",
             ),
         ] {
-            let manifest = format!("[project]\nname = \"legacy\"\n[linter]\n{key} = {value}\n");
+            let manifest = formatdoc! {r#"
+                [project]
+                name = "legacy"
+                [linter]
+                {key} = {value}
+            "#};
             let err = toml::from_str::<ProjectManifestFile>(&manifest)
                 .expect_err(&format!("`linter.{key}` should be rejected"))
                 .to_string();

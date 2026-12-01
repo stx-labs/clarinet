@@ -707,6 +707,7 @@ dependencies = [
  "hiro-system-kit",
  "indoc",
  "mockito",
+ "proc-macro2",
  "ratatui",
  "reqwest",
  "rpassword",

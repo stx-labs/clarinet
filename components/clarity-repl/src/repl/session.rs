@@ -2271,11 +2271,15 @@ mod tests {
         let result = session.encode("::encode { foo false }");
         assert_eq!(
             result,
-            format!(
-                "{} expected ':' after key in tuple\n{} encode:1:7\n{{ foo false }}\n      ^~~~~\nencoding failed",
+            formatdoc! {"
+                {} expected ':' after key in tuple
+                {} encode:1:7
+                {{ foo false }}
+                      ^~~~~
+                encoding failed",
                 "error:".red().bold(),
                 "-->".blue().bold()
-            )
+            }
         );
 
         let result = session.encode("::encode (foo 1)");

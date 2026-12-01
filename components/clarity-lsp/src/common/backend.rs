@@ -755,7 +755,13 @@ mod lsp_tests {
 
     #[test]
     fn test_range_formatting_comments() {
-        let source = "(ok true)\n\n(define-public (foo)\n  ;; this is a comment\n   (ok true)\n)";
+        let source = indoc! {"
+            (ok true)
+
+            (define-public (foo)
+              ;; this is a comment
+               (ok true)
+            )"};
 
         let editor_state_input = create_test_editor_state(source.to_owned());
 
@@ -1385,9 +1391,11 @@ mod lsp_tests {
             "name = 'test-project'\nanalysis = ['check_checker']",
             1,
         );
-        file_accessor
-            .project_manifest
-            .push_str("\n[repl.analysis]\npasses = ['check_checker']\n");
+        file_accessor.project_manifest.push_str(indoc! {"
+
+            [repl.analysis]
+            passes = ['check_checker']
+        "});
         let manifest_path = get_root_path().join("Clarinet.toml");
         let mut editor_state = EditorStateInput::Owned(EditorState::new());
 

@@ -4,6 +4,7 @@ use std::path::Path;
 
 use clarinet_format::formatter::{ClarityFormatter, Settings};
 use divan::Bencher;
+use indoc::formatdoc;
 
 fn get_test_files() -> Vec<String> {
     let golden_dir = Path::new("tests/golden");
@@ -61,7 +62,12 @@ fn utf8_literals(bencher: Bencher, count: usize) {
 #[divan::bench(args = [500, 1000, 2000, 4000])]
 fn ignored_blocks(bencher: Bencher, count: usize) {
     let source: String = (0..count)
-        .map(|i| format!(";; @format-ignore\n(define-constant c{i}   (+ 1  2))\n"))
+        .map(|i| {
+            formatdoc! {"
+                ;; @format-ignore
+                (define-constant c{i}   (+ 1  2))
+            "}
+        })
         .collect();
     let formatter = ClarityFormatter::new(Settings::default());
     bencher.bench_local(|| black_box(formatter.format(black_box(&source), None).unwrap()));

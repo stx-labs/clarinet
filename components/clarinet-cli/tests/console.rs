@@ -1,6 +1,8 @@
 use std::io::Write;
 use std::process::{Command, Stdio};
 
+use indoc::indoc;
+
 fn mock_remote_node(network_id: u32, height: u32) -> mockito::ServerGuard {
     let mut server = mockito::Server::new();
 
@@ -140,14 +142,20 @@ fn eval_is_quiet_and_stops_on_the_first_error() {
         ),
         (
             vec!["-e", "(+ 1 1)", "-e", "::reload", "-e", "(+ 2 2)"],
-            "2\n4\n",
+            indoc! {"
+                2
+                4
+            "},
             true,
             "",
         ),
         // Same prefix match as the interactive console.
         (
             vec!["-e", "(+ 1 1)", "-e", "::reload_typo", "-e", "(+ 2 2)"],
-            "2\n4\n",
+            indoc! {"
+                2
+                4
+            "},
             true,
             "",
         ),
@@ -207,9 +215,11 @@ fn eval_uses_one_project_session_and_routes_startup_diagnostics() {
     let contract = project.join("contracts/counter.clar");
     std::fs::write(
         &contract,
-        ";; #[unknown]\n(define-data-var count uint u0)\n\
-         (define-public (increment) (begin (var-set count (+ (var-get count) u1)) (ok true)))\n\
-         (define-read-only (get-count) (var-get count))",
+        indoc! {"
+            ;; #[unknown]
+            (define-data-var count uint u0)
+            (define-public (increment) (begin (var-set count (+ (var-get count) u1)) (ok true)))
+            (define-read-only (get-count) (var-get count))"},
     )
     .unwrap();
     let output = Command::new(clarinet)
@@ -239,7 +249,15 @@ fn eval_uses_one_project_session_and_routes_startup_diagnostics() {
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
-    assert!(stdout.starts_with("tx-sender switched to ST1SJ3DTE5DN7X54YDH5D64R3BCB6A2AG2ZQ8YPD5\n(ok true)\nu1\n2\nnew burn height:"), "{stdout}");
+    assert!(
+        stdout.starts_with(indoc! {"
+            tx-sender switched to ST1SJ3DTE5DN7X54YDH5D64R3BCB6A2AG2ZQ8YPD5
+            (ok true)
+            u1
+            2
+            new burn height:"}),
+        "{stdout}"
+    );
     assert!(stdout.contains("Contract identifier"));
     assert!(stdout.contains("Address"));
     assert!(!stdout.contains("Events emitted"));
@@ -407,7 +425,11 @@ fn eval_routes_cost_warnings_and_honors_toggles() {
     assert_eq!(stdout.matches("Runtime").count(), 1, "{stdout}");
     assert_eq!(stdout.matches("execution time:").count(), 1, "{stdout}");
     assert!(
-        stdout.ends_with("Always show costs: false\nAlways show timings: false\n4\n"),
+        stdout.ends_with(indoc! {"
+            Always show costs: false
+            Always show timings: false
+            4
+        "}),
         "{stdout}"
     );
 }

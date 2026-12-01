@@ -22,7 +22,10 @@ fn definition_comments_do_not_swallow_arguments() {
                 )"},
         ),
         (
-            "(define-data-var v (list 10 uint)\n ;; c\n (list))",
+            indoc! {"
+                (define-data-var v (list 10 uint)
+                 ;; c
+                 (list))"},
             indoc! {"
                 (define-data-var
                   v
@@ -40,7 +43,10 @@ fn definition_comments_do_not_swallow_arguments() {
                 )"},
         ),
         (
-            "(define-non-fungible-token token\n ;; c\n uint)",
+            indoc! {"
+                (define-non-fungible-token token
+                 ;; c
+                 uint)"},
             indoc! {"
                 (define-non-fungible-token
                   token
@@ -80,7 +86,16 @@ fn definition_comments_do_not_swallow_arguments() {
 #[test]
 fn last_comment_argument_keeps_closing_parenthesis() {
     for (source, expected) in [
-        ("(foo\n ;; c\n)", "(foo\n  ;; c\n)"),
+        (
+            indoc! {"
+                (foo
+                 ;; c
+                )"},
+            indoc! {"
+                (foo
+                  ;; c
+                )"},
+        ),
         ("(foo ;; c\n)", "(foo ;; c\n)"),
         ("(ok ;; c\n)", "(ok ;; c\n)"),
         ("(foo u1 ;; c\n)", "(foo u1 ;; c\n)"),
@@ -126,7 +141,13 @@ fn comments_between_tuple_entries_are_preserved() {
               ;; after
             }"},
     );
-    assert_format("(tuple ;; only comment\n)", "{\n  ;; only comment\n}");
+    assert_format(
+        "(tuple ;; only comment\n)",
+        indoc! {"
+            {
+              ;; only comment
+            }"},
+    );
 }
 
 #[test]
@@ -141,9 +162,18 @@ fn commented_tuple_entries_convert_to_sugar() {
                     u1,
                 }"},
         ),
-        ("(tuple (a u1 ;; c\n))", "{\n  a: u1, ;; c\n}"),
         (
-            "(tuple (a u1\n ;; after\n))",
+            "(tuple (a u1 ;; c\n))",
+            indoc! {"
+                {
+                  a: u1, ;; c
+                }"},
+        ),
+        (
+            indoc! {"
+                (tuple (a u1
+                 ;; after
+                ))"},
             indoc! {"
                 {
                   a: u1,
@@ -151,7 +181,10 @@ fn commented_tuple_entries_convert_to_sugar() {
                 }"},
         ),
         (
-            "(tuple (a u1 ;; inner\n) ;; outer\n)",
+            indoc! {"
+                (tuple (a u1 ;; inner
+                ) ;; outer
+                )"},
             indoc! {"
                 {
                   a: u1, ;; inner
@@ -159,7 +192,10 @@ fn commented_tuple_entries_convert_to_sugar() {
                 }"},
         ),
         (
-            "(tuple (a u1) (b ;; first\n ;; second\n u2))",
+            indoc! {"
+                (tuple (a u1) (b ;; first
+                 ;; second
+                 u2))"},
             indoc! {"
                 {
                   a: u1,
@@ -170,7 +206,10 @@ fn commented_tuple_entries_convert_to_sugar() {
                 }"},
         ),
         (
-            "(define-public (f)\n(ok (tuple (a ;; c\nu1))))",
+            indoc! {"
+                (define-public (f)
+                (ok (tuple (a ;; c
+                u1))))"},
             indoc! {"
                 (define-public (f)
                   (ok {

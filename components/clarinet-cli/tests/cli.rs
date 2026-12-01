@@ -758,7 +758,11 @@ fn create_project_with_rejected_contract(
 
     fs::write(
         project_path.join("contracts").join("arity.clar"),
-        "(define-constant MY_UNUSED u42)\n(define-private (foo (a uint)) (ok a))\n(define-public (main) (ok (foo u1 u2)))\n",
+        indoc! {"
+            (define-constant MY_UNUSED u42)
+            (define-private (foo (a uint)) (ok a))
+            (define-public (main) (ok (foo u1 u2)))
+        "},
     )
     .expect("Failed to write contract");
 
@@ -819,7 +823,13 @@ fn test_check_project_rejection_keeps_lint_names() {
 #[test]
 fn test_check_project_all_off_keeps_rejecting_lint() {
     let (_temp_dir, project_path) = create_project_with_rejected_contract("test_all_off");
-    append_to_manifest(&project_path, "[linter.groups]\nall = false\n");
+    append_to_manifest(
+        &project_path,
+        indoc! {"
+            [linter.groups]
+            all = false
+        "},
+    );
 
     let json = run_clarinet_check_json(&[], &project_path);
     assert_eq!(
@@ -860,7 +870,14 @@ fn test_check_single_file_uses_project_linter_config() {
     // Correctness lints stay at error level.
     append_to_manifest(
         &project_path,
-        "[linter]\ninclude = [\"other/*.clar\"]\nexclude = [\"contracts/*.clar\"]\n[linter.lints]\nunused_const = \"error\"\ncall_checker = \"warning\"\n",
+        indoc! {r#"
+            [linter]
+            include = ["other/*.clar"]
+            exclude = ["contracts/*.clar"]
+            [linter.lints]
+            unused_const = "error"
+            call_checker = "warning"
+        "#},
     );
     let output = check();
     let stdout = String::from_utf8_lossy(&output.stdout);

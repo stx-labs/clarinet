@@ -43,6 +43,7 @@ use clarity_repl::repl::{
 };
 use clarity_repl::utils::CHECK_ENVIRONMENTS;
 use clarity_repl::{analysis, repl};
+use indoc::formatdoc;
 use serde::Serialize;
 use stacks_network::{self, DevnetOrchestrator};
 use strum::{EnumMessage, VariantArray};
@@ -868,8 +869,9 @@ pub fn main() {
 
                 let node_url = deployment.stacks_node.clone().unwrap();
 
+                println!("The following deployment plan will be applied:");
                 println!(
-                    "The following deployment plan will be applied:\n{}\n\n",
+                    "{}\n\n",
                     DeploymentSynthesis::from_deployment(&deployment, project_root)
                 );
 
@@ -2224,10 +2226,12 @@ fn display_devnet_incompatibilities(incompatibles: Vec<(String, String, String)>
         yellow!("The default snapshot can not be used because the following Devnet.toml fields are incompatible with the snapshot:")
     );
     for (field, user_value, default_value) in incompatibles {
-        println!(
-            "{}",
-            yellow!("{}:\n{}\n{} (default)", field, user_value, default_value)
-        );
+        let incompatibility = formatdoc! {"
+            {field}:
+            {user_value}
+            {default_value} (default)"
+        };
+        println!("{}", yellow!("{incompatibility}"));
     }
 }
 

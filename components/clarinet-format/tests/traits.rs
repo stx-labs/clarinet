@@ -3,7 +3,7 @@ mod common;
 use clarinet_format::formatter::{Indentation, Settings};
 use clarity::vm::representations::{PreSymbolicExpression, PreSymbolicExpressionType};
 use common::{check_entry_points, parse_source};
-use indoc::indoc;
+use indoc::{formatdoc, indoc};
 
 #[derive(Debug, Default, PartialEq)]
 struct Contents {
@@ -140,7 +140,10 @@ fn trait_method_comments_are_preserved() {
           ;; after
         ))"};
     assert_preserved(expected, Settings::default(), Some(expected));
-    let comments_only = "(define-trait t (\n  ;; only comment\n))";
+    let comments_only = indoc! {"
+        (define-trait t (
+          ;; only comment
+        ))"};
     assert_preserved(comments_only, Settings::default(), Some(comments_only));
 }
 
@@ -177,8 +180,14 @@ fn malformed_trait_definitions_keep_their_source() {
         ("(define-trait t  uint)", "(define-trait t uint)"),
         ("(define-trait t ()  extra)", "(define-trait t () extra)"),
         (
-            "(define-trait t ;; name\n uint ;; tail\n)",
-            "(define-trait t ;; name\nuint ;; tail\n)",
+            indoc! {"
+                (define-trait t ;; name
+                 uint ;; tail
+                )"},
+            indoc! {"
+                (define-trait t ;; name
+                uint ;; tail
+                )"},
         ),
     ] {
         check_entry_points(source, Settings::default(), |mode, formatted, _| {
@@ -317,7 +326,10 @@ fn comments_in_trait_gaps_preserve_structure_and_order() {
                     if standalone {
                         source.push('\n');
                     }
-                    source.push_str(&format!(";; gap-{i}\n;; more-{i}\n"));
+                    source.push_str(&formatdoc! {"
+                        ;; gap-{i}
+                        ;; more-{i}
+                    "});
                 }
                 source.push_str(token);
             }

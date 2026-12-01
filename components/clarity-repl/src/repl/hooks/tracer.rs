@@ -8,6 +8,7 @@ use clarity::vm::{
     eval, ClarityVersion, EvaluationResult, SymbolicExpression, SymbolicExpressionType, ValueRef,
 };
 use clarity_types::types::{PrincipalData, QualifiedContractIdentifier, StandardPrincipalData};
+use indoc::writedoc;
 
 pub struct TracerErrorOutput {
     contract_id: QualifiedContractIdentifier,
@@ -22,11 +23,15 @@ impl std::fmt::Display for TracerErrorOutput {
             self.contract_id.name, self.expr.span.start_line, self.expr.span.start_column
         );
         let header_underline = "=".repeat(header.len());
-        write!(
-            f,
-            "\n{}\n{}\nExpression:\n{}\nError: {}",
-            header, header_underline, self.expr, self.error
-        )
+        writedoc! {f, "
+
+            {header}
+            {header_underline}
+            Expression:
+            {}
+            Error: {}",
+            self.expr, self.error
+        }
     }
 }
 

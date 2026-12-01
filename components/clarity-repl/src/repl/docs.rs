@@ -7,6 +7,7 @@ use clarity::vm::docs::{
 use clarity::vm::functions::define::DefineFunctions;
 use clarity::vm::functions::NativeFunctions;
 use clarity::vm::variables::NativeVariables;
+use indoc::formatdoc;
 
 fn normalize_description(description: &str) -> String {
     description.replace('\n', " ")
@@ -14,10 +15,17 @@ fn normalize_description(description: &str) -> String {
 
 fn format_api_doc(function_api: &FunctionAPI) -> (String, String) {
     let description = normalize_description(&function_api.description);
-    let doc = format!(
-        "Usage\n{}\n\nDescription\n{}\n\nExamples\n{}",
-        function_api.signature, description, function_api.example
-    );
+    let doc = formatdoc! {"
+        Usage
+        {}
+
+        Description
+        {description}
+
+        Examples
+        {}",
+        function_api.signature, function_api.example
+    };
     (function_api.name.clone(), doc)
 }
 
@@ -39,7 +47,14 @@ fn clarity_keywords() -> HashMap<String, String> {
         .filter_map(make_keyword_reference)
         .map(|key| {
             let description = normalize_description(key.description);
-            let doc = format!("Description\n{}\n\nExamples\n{}", description, key.example);
+            let doc = formatdoc! {"
+                Description
+                {description}
+
+                Examples
+                {}",
+                key.example
+            };
             (key.name.to_string(), doc)
         })
         .collect()

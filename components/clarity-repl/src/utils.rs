@@ -199,7 +199,7 @@ fn collect_env_simnet_spans(exprs: &[PreSymbolicExpression], out: &mut Vec<Span>
 
 #[cfg(test)]
 mod tests {
-    use indoc::indoc;
+    use indoc::{formatdoc, indoc};
 
     use super::*;
 
@@ -218,7 +218,10 @@ mod tests {
     /// `env` — both appear here with no `#[env(...)]` to strip.
     #[test]
     fn unparseable_source_without_the_annotation_is_not_an_error() {
-        let source = format!(";; reads env vars\n;; #[allow(unchecked_data)]\n{UNPARSEABLE}");
+        let source = formatdoc! {"
+            ;; reads env vars
+            ;; #[allow(unchecked_data)]
+            {UNPARSEABLE}"};
         assert_eq!(get_env_simnet_spans(&source), Ok(Vec::new()));
         assert_eq!(remove_env_simnet(&source), Ok(None));
     }

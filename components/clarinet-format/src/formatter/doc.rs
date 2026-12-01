@@ -210,6 +210,8 @@ impl<'a> Printer<'a> {
 
 #[cfg(test)]
 mod tests {
+    use indoc::indoc;
+
     use super::*;
 
     fn print(doc: &Doc, width: usize) -> String {
@@ -236,7 +238,13 @@ mod tests {
             Doc::text(")"),
         ]));
         // width=5 forces break
-        assert_eq!(print(&doc, 5), "(ok\n  true\n)");
+        assert_eq!(
+            print(&doc, 5),
+            indoc! {"
+                (ok
+                  true
+                )"}
+        );
     }
 
     #[test]
@@ -254,7 +262,13 @@ mod tests {
             Doc::text(")"),
         ]));
         // Narrow enough to break outer but inner fits
-        assert_eq!(print(&outer, 15), "(outer\n  (inner a)\n)");
+        assert_eq!(
+            print(&outer, 15),
+            indoc! {"
+                (outer
+                  (inner a)
+                )"}
+        );
     }
 
     #[test]
@@ -271,7 +285,14 @@ mod tests {
             Doc::text(")"),
         ]));
         // Hardline forces break even if it would fit flat
-        assert_eq!(print(&doc, 80), "(begin\n  a\n  b\n)");
+        assert_eq!(
+            print(&doc, 80),
+            indoc! {"
+                (begin
+                  a
+                  b
+                )"}
+        );
     }
 
     #[test]
@@ -291,10 +312,21 @@ mod tests {
             Doc::Hardline,
             Doc::text("normal"),
             Doc::Hardline,
-            Doc::verbatim("line1\n  line2\nline3"),
+            Doc::verbatim(indoc! {"
+                line1
+                  line2
+                line3"}),
         ]));
         // "normal" gets indented, but verbatim is emitted as-is
-        assert_eq!(print(&doc, 80), "\n  normal\n  line1\n  line2\nline3");
+        assert_eq!(
+            print(&doc, 80),
+            indoc! {"
+
+                  normal
+                  line1
+                  line2
+                line3"}
+        );
     }
 
     #[test]
@@ -312,7 +344,13 @@ mod tests {
     #[test]
     fn blank_line_between_exprs() {
         let doc = Doc::concat(vec![Doc::text("a"), Doc::BlankLine, Doc::text("b")]);
-        assert_eq!(print(&doc, 80), "a\n\nb");
+        assert_eq!(
+            print(&doc, 80),
+            indoc! {"
+                a
+
+                b"}
+        );
     }
 
     #[test]
@@ -323,6 +361,7 @@ mod tests {
             Doc::BlankLine,
             Doc::text("b"),
         ]));
+        // allow(prefer_indoc)
         assert_eq!(print(&doc, 80), "\n  a\n\n  b");
     }
 }

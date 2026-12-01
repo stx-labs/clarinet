@@ -332,10 +332,13 @@ async fn a_requirement_and_a_project_contract_share_boot_state() {
 
     assert!(
         matches!(&via_project, Value::Optional(option) if option.data.is_some()),
-        "a project contract must observe the boot state a requirement wrote through the \
-         same spelling, got {via_project}\n  \
-         {BOOT_MAINNET_ADDRESS}.cost-voting holds: {on_mainnet_twin}\n  \
-         {BOOT_TESTNET_ADDRESS}.cost-voting holds: {on_testnet_twin}"
+        "{}",
+        formatdoc! {"
+            a project contract must observe the boot state a requirement wrote through the \
+            same spelling, got {via_project}
+              {BOOT_MAINNET_ADDRESS}.cost-voting holds: {on_mainnet_twin}
+              {BOOT_TESTNET_ADDRESS}.cost-voting holds: {on_testnet_twin}"
+        }
     );
     assert_eq!(via_project, on_testnet_twin);
     let proposal = via_project

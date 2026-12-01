@@ -16,7 +16,13 @@ fn source_range_boundaries() {
         let source = ["first", "", "last"].join(newline);
         for (range, expected) in [
             ((1, 2, 1, 4), "irs"),
-            ((1, 3, 3, 2), "rst\n\nla"),
+            (
+                (1, 3, 3, 2),
+                indoc! {"
+                    rst
+
+                    la"},
+            ),
             ((2, 1, 3, 99), "\nlast"),
             ((3, 1, 3, 4), "last"),
             ((3, 5, 3, 9), ""),
