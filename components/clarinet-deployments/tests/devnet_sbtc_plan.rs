@@ -22,7 +22,13 @@ fn write_project(root: &Path, requirements: &[&str]) {
 
     let requirements: String = requirements
         .iter()
-        .map(|id| format!("\n[[project.requirements]]\ncontract_id = \"{id}\"\n"))
+        .map(|id| {
+            formatdoc! {r#"
+
+                [[project.requirements]]
+                contract_id = "{id}"
+            "#}
+        })
         .collect();
 
     #[rustfmt::skip]

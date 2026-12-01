@@ -48,7 +48,10 @@ fn legacy_and_tagged(variant: &str, body: &str) -> [String; 2] {
     let indented: String = body.lines().map(|line| format!("  {line}\n")).collect();
     [
         format!("{variant}:\n{indented}"),
-        format!("!{variant}\n{body}\n"),
+        formatdoc! {"
+            !{variant}
+            {body}
+        "},
     ]
 }
 

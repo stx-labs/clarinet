@@ -982,6 +982,7 @@ pub fn get_initial_transactions_trackers(
 #[cfg(test)]
 mod tests {
     use clarity_repl::repl::boot::{BOOT_MAINNET_ADDRESS, BOOT_TESTNET_ADDRESS};
+    use indoc::formatdoc;
 
     use super::*;
 
@@ -989,24 +990,22 @@ mod tests {
     fn rewrites_sbtc_contract_references_for_testnet_deployments() {
         assert_ne!(SBTC_TESTNET_ADDRESS, SBTC_MAINNET_ADDRESS);
 
-        let source = format!(
-            "(contract-call? '{SBTC_MAINNET_ADDRESS}.sbtc-registry get-bitcoin-wallet-public-key)\n\
-             (contract-call? '{SBTC_MAINNET_ADDRESS}.sbtc-token get-name)\n\
-             (contract-call? '{SBTC_MAINNET_ADDRESS}.sbtc-deposit get-deposit-status u1)\n\
-             (contract-call? 'SP000000000000000000002Q6VF78.unrelated get-name)"
-        );
+        let source = formatdoc! {"
+            (contract-call? '{SBTC_MAINNET_ADDRESS}.sbtc-registry get-bitcoin-wallet-public-key)
+            (contract-call? '{SBTC_MAINNET_ADDRESS}.sbtc-token get-name)
+            (contract-call? '{SBTC_MAINNET_ADDRESS}.sbtc-deposit get-deposit-status u1)
+            (contract-call? 'SP000000000000000000002Q6VF78.unrelated get-name)"};
 
         let remapped =
             remap_deployment_source(&source, sbtc_contract_ids_to_remap(&StacksNetwork::Testnet));
 
         assert_eq!(
             remapped,
-            format!(
-                "(contract-call? '{SBTC_TESTNET_ADDRESS}.sbtc-registry get-bitcoin-wallet-public-key)\n\
-                 (contract-call? '{SBTC_TESTNET_ADDRESS}.sbtc-token get-name)\n\
-                 (contract-call? '{SBTC_TESTNET_ADDRESS}.sbtc-deposit get-deposit-status u1)\n\
-                 (contract-call? 'SP000000000000000000002Q6VF78.unrelated get-name)"
-            )
+            formatdoc! {"
+                (contract-call? '{SBTC_TESTNET_ADDRESS}.sbtc-registry get-bitcoin-wallet-public-key)
+                (contract-call? '{SBTC_TESTNET_ADDRESS}.sbtc-token get-name)
+                (contract-call? '{SBTC_TESTNET_ADDRESS}.sbtc-deposit get-deposit-status u1)
+                (contract-call? 'SP000000000000000000002Q6VF78.unrelated get-name)"}
         );
     }
 

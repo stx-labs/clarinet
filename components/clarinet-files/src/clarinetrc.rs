@@ -43,12 +43,17 @@ fn resolve_enable_hints(from_file: Option<bool>, disable_hints_env: Option<&str>
 
 #[cfg(test)]
 mod tests {
+    use indoc::indoc;
+
     use super::*;
 
     #[test]
     fn legacy_telemetry_setting_is_ignored() {
-        let rc: ClarinetRC =
-            toml::from_str("enable_hints = false\nenable_telemetry = true\n").unwrap();
+        let rc: ClarinetRC = toml::from_str(indoc! {"
+            enable_hints = false
+            enable_telemetry = true
+        "})
+        .unwrap();
         assert_eq!(rc.enable_hints, Some(false));
     }
 

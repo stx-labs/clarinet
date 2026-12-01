@@ -2035,6 +2035,7 @@ mod tests {
     use clarity::vm::contexts::{ContractContext, OwnedEnvironment};
     use clarity::vm::database::MemoryBackingStore;
     use clarity::vm::types::QualifiedContractIdentifier;
+    use indoc::indoc;
 
     use super::super::is_node_branching;
     use super::*;
@@ -2267,7 +2268,10 @@ mod tests {
 
     #[test]
     fn test_build_cost_analysis_tree_with_comments() {
-        let src = ";; This is a comment\n(+ 5 ;; another comment\n7)";
+        let src = indoc! {"
+            ;; This is a comment
+            (+ 5 ;; another comment
+            7)"};
         let ast = build_test_ast(src);
         let expr = &ast.expressions[0];
         let user_args = UserArgumentsContext::new();
@@ -2586,7 +2590,6 @@ mod tests {
     /// the type-check overhead should be lower in Epoch33+.
     #[test]
     fn test_inner_type_check_cost_epoch_boundary() {
-        use indoc::indoc;
         let source = indoc! {r#"
             (define-private (process-list (items (list 64 uint)))
               (fold + items u0)

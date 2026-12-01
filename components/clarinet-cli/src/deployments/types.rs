@@ -2,6 +2,7 @@ use std::fmt::{Display, Formatter, Result};
 use std::path::Path;
 
 use clarinet_deployments::types::{DeploymentSpecification, TransactionSpecification};
+use indoc::writedoc;
 
 pub struct DeploymentSynthesis {
     pub blocks_count: u64,
@@ -53,12 +54,14 @@ impl Display for DeploymentSynthesis {
         let int_part = self.total_cost / base.pow(6);
         let frac_part = self.total_cost % base.pow(6);
         let formatted_total_cost = format!("{int_part}.{frac_part:06}");
-        write!(
-            f,
-            "{}\n\n{}\n{}",
-            green!("{}", self.content),
-            blue!("Total cost:\t{formatted_total_cost} STX"),
-            blue!("Duration:\t{} blocks", self.blocks_count)
-        )
+        let content = green!("{}", self.content);
+        let total_cost = blue!("Total cost:\t{formatted_total_cost} STX");
+        let duration = blue!("Duration:\t{} blocks", self.blocks_count);
+        writedoc! {f, "
+            {content}
+
+            {total_cost}
+            {duration}"
+        }
     }
 }

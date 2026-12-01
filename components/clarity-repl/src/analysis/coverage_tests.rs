@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 
 use clarity::types::StacksEpochId;
-use indoc::indoc;
+use indoc::{formatdoc, indoc};
 
 use crate::repl::session::Session;
 use crate::repl::SessionSettings;
@@ -26,7 +26,12 @@ fn get_coverage_report(contract: &str, snippets: Vec<String>) -> String {
 }
 
 fn get_expected_report(body: String) -> String {
-    format!("TN:test_scenario\nSF:/contract-0.clar\n{body}\nend_of_record\n")
+    formatdoc! {"
+        TN:test_scenario
+        SF:/contract-0.clar
+        {body}
+        end_of_record
+    "}
 }
 
 #[test]

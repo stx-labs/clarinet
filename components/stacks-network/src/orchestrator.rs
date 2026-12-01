@@ -2200,6 +2200,7 @@ pub async fn copy_snapshot_to_container(
 #[cfg(test)]
 mod tests {
     use clarinet_files::DEFAULT_BITCOIN_NODE_IMAGE;
+    use indoc::indoc;
 
     use super::*;
 
@@ -2213,11 +2214,22 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
         fs::create_dir_all(root.join("settings")).unwrap();
-        fs::write(root.join("Clarinet.toml"), "[project]\nname = \"test\"\n").unwrap();
+        fs::write(
+            root.join("Clarinet.toml"),
+            indoc! {r#"
+                [project]
+                name = "test"
+            "#},
+        )
+        .unwrap();
         let working_dir = root.join("devnet").display().to_string();
-        let devnet_settings = format!(
-            "[network]\nname = \"devnet\"\n\n[devnet]\nworking_dir = {working_dir:?}\n{extra_settings}"
-        );
+        let devnet_settings = formatdoc! {r#"
+            [network]
+            name = "devnet"
+
+            [devnet]
+            working_dir = {working_dir:?}
+            {extra_settings}"#};
         fs::write(root.join("settings").join("Devnet.toml"), devnet_settings).unwrap();
         let manifest = ProjectManifest::from_location(&root.join("Clarinet.toml"), false).unwrap();
         let orchestrator = DevnetOrchestrator::new(manifest, false).unwrap();
@@ -2232,8 +2244,10 @@ mod tests {
             "stacks-api.test.devnet"
         );
 
-        let (_root, orchestrator) =
-            test_orchestrator_with_devnet_settings("network_id = 7\nname = \"alt\"\n");
+        let (_root, orchestrator) = test_orchestrator_with_devnet_settings(indoc! {r#"
+            network_id = 7
+            name = "alt"
+        "#});
         assert_eq!(
             orchestrator.stacks_api_container_name(),
             "stacks-api.test.7.alt"

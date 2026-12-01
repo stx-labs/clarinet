@@ -12,7 +12,7 @@ Write modern, idiomatic Rust. Prefer:
 - Derive macros (`Clone`, `Debug`, `Default`, etc.) rather than manual implementations
 - `Display` for rendering a type, not a `to_string`-style helper
 - Inline variables in format strings: `format!("{name}")`, not `format!("{}", name)`
-- `indoc!` / `formatdoc!` for multi-line strings
+- `indoc!` / `formatdoc!` for multi-line strings, not `\n` escapes (enforced by the `rust_conventions` test in `clarinet-cli`)
 - `strum` derives (`EnumString`, `Display`, `EnumIter`) instead of hand-written enum boilerplate
 
 Let the type system carry correctness:

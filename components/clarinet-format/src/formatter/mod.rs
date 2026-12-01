@@ -1903,13 +1903,27 @@ mod tests_formatter {
         let result = format_with_default(&String::from("(tuple (n1 1))"));
         assert_eq!(result, "{ n1: 1 }");
         let result = format_with_default(&String::from("(tuple (n1 1) (n2 2))"));
-        assert_eq!(result, "{\n  n1: 1,\n  n2: 2,\n}");
+        assert_eq!(
+            result,
+            indoc! {"
+                {
+                  n1: 1,
+                  n2: 2,
+                }"}
+        );
     }
 
     #[test]
     fn test_function_formatter() {
         let result = format_with_default(&String::from("(define-private (my-func) (ok true))"));
-        assert_eq!(result, "(define-private (my-func)\n  (ok true)\n)\n");
+        assert_eq!(
+            result,
+            indoc! {"
+                (define-private (my-func)
+                  (ok true)
+                )
+            "}
+        );
     }
 
     #[test]
@@ -1951,13 +1965,21 @@ mod tests_formatter {
         let result = format_with_default(&String::from(src));
         assert_eq!(
             result,
-            "(define-public (my-func (amount uint))\n  (ok true)\n)\n"
+            indoc! {"
+                (define-public (my-func (amount uint))
+                  (ok true)
+                )
+            "}
         );
         let src = "(define-public (my-func (amount uint)) (ok true))";
         let result = format_with_default(&String::from(src));
         assert_eq!(
             result,
-            "(define-public (my-func (amount uint))\n  (ok true)\n)\n"
+            indoc! {"
+                (define-public (my-func (amount uint))
+                  (ok true)
+                )
+            "}
         );
     }
     #[test]
@@ -1966,7 +1988,14 @@ mod tests_formatter {
         let result = format_with_default(&String::from(src));
         assert_eq!(
             result,
-            "(define-public (my-func\n    (amount uint)\n    (sender principal)\n  )\n  (ok true)\n)\n"
+            indoc! {"
+                (define-public (my-func
+                    (amount uint)
+                    (sender principal)
+                  )
+                  (ok true)
+                )
+            "}
         );
     }
     #[test]
@@ -1987,7 +2016,10 @@ mod tests_formatter {
     }
     #[test]
     fn test_pre_comments_included() {
-        let src = ";; this is a pre comment\n;; multi\n(ok true)";
+        let src = indoc! {"
+            ;; this is a pre comment
+            ;; multi
+            (ok true)"};
         let result = format_with_default(&String::from(src));
         assert_eq!(src, result);
     }
@@ -2006,7 +2038,12 @@ mod tests_formatter {
         assert_eq!(src, result);
         let src = "(or true (is-eq 1 2) (is-eq 1 1))";
         let result = format_with_default(&String::from(src));
-        let expected = "(or\n  true\n  (is-eq 1 2)\n  (is-eq 1 1)\n)";
+        let expected = indoc! {"
+            (or
+              true
+              (is-eq 1 2)
+              (is-eq 1 1)
+            )"};
         assert_eq!(expected, result);
     }
 
@@ -2064,7 +2101,15 @@ mod tests_formatter {
     fn test_map() {
         let src = "(define-map a uint {n1: (buff 20)})";
         let result = format_with_default(&String::from(src));
-        assert_eq!(result, "(define-map a\n  uint\n  { n1: (buff 20) }\n)\n");
+        assert_eq!(
+            result,
+            indoc! {"
+                (define-map a
+                  uint
+                  { n1: (buff 20) }
+                )
+            "}
+        );
         let src = "(define-map something { name: (buff 48), a: uint } uint)\n";
         let result = format_with_default(&String::from(src));
         let expected = indoc!(
@@ -2177,7 +2222,14 @@ mod tests_formatter {
         assert_eq!(result, "{ name: (buff 48) }");
         let src = "{ name: (buff 48), a: uint }";
         let result = format_with_default(&String::from(src));
-        assert_eq!(result, "{\n  name: (buff 48),\n  a: uint,\n}");
+        assert_eq!(
+            result,
+            indoc! {"
+                {
+                  name: (buff 48),
+                  a: uint,
+                }"}
+        );
     }
 
     #[test]
@@ -2294,7 +2346,10 @@ mod tests_formatter {
 
     #[test]
     fn test_block_comments() {
-        let src = ";;\n;; abc\n;;";
+        let src = indoc! {"
+            ;;
+            ;; abc
+            ;;"};
         let result = format_with_default(src);
         assert_eq!(src, result)
     }
@@ -2334,28 +2389,51 @@ mod tests_formatter {
     fn test_begin_never_one_line() {
         let src = "(begin (ok true))";
         let result = format_with_default(&String::from(src));
-        assert_eq!(result, "(begin\n  (ok true)\n)");
+        assert_eq!(
+            result,
+            indoc! {"
+                (begin
+                  (ok true)
+                )"}
+        );
     }
 
     #[test]
     fn test_begin() {
         let src = "(begin (+ 1 1) ;; a\n (ok true))";
         let result = format_with_default(&String::from(src));
-        assert_eq!(result, "(begin\n  (+ 1 1) ;; a\n  (ok true)\n)");
+        assert_eq!(
+            result,
+            indoc! {"
+                (begin
+                  (+ 1 1) ;; a
+                  (ok true)
+                )"}
+        );
     }
 
     #[test]
     fn test_custom_tab_setting() {
         let src = "(begin (ok true))";
         let result = format_with(&String::from(src), Settings::new(Indentation::Space(4), 80));
-        assert_eq!(result, "(begin\n    (ok true)\n)");
+        assert_eq!(
+            result,
+            indoc! {"
+                (begin
+                    (ok true)
+                )"}
+        );
     }
 
     #[test]
     fn test_if() {
         let src = "(if (<= amount max-supply) (list ) (something amount))";
         let result = format_with_default(&String::from(src));
-        let expected = "(if (<= amount max-supply)\n  (list)\n  (something amount)\n)";
+        let expected = indoc! {"
+            (if (<= amount max-supply)
+              (list)
+              (something amount)
+            )"};
         assert_eq!(result, expected);
     }
     #[test]
@@ -2364,7 +2442,12 @@ mod tests_formatter {
         let result = format_with(&String::from(src), Settings::new(Indentation::Space(4), 80));
         assert_eq!(src, result);
 
-        let src = ";; @format-ignore\n(list\n  u64\n  u64 u64\n)";
+        let src = indoc! {"
+            ;; @format-ignore
+            (list
+              u64
+              u64 u64
+            )"};
         let result = format_with(&String::from(src), Settings::new(Indentation::Space(4), 80));
         assert_eq!(src, result);
     }
@@ -2753,12 +2836,19 @@ mod tests_formatter {
 
     #[test]
     fn test_format_ignore_multiple_expressions() {
-        let src = ";; @format-ignore\n(+ u1 u1)\n(+ u1 u1)";
+        let src = indoc! {"
+            ;; @format-ignore
+            (+ u1 u1)
+            (+ u1 u1)"};
         let result = format_with_default(src);
 
         assert_eq!(src, result);
 
-        let src = ";; @format-ignore\n(+ u1 u1)\n;; @format-ignore\n(+ u1 u1)";
+        let src = indoc! {"
+            ;; @format-ignore
+            (+ u1 u1)
+            ;; @format-ignore
+            (+ u1 u1)"};
         let result = format_with_default(src);
 
         assert_eq!(src, result);
@@ -2967,6 +3057,7 @@ mod tests_formatter {
         let formatter = ClarityFormatter::new(Settings::default());
         let result = formatter.format_file(src, None).unwrap();
         clarity::vm::ast::parser::v2::parse(&result, StackDepthLimits::for_epoch(DEFAULT_EPOCH))
+            // allow(prefer_indoc)
             .unwrap_or_else(|e| panic!("invalid output for {src:?}:\n{result}\n{e}"));
         assert_eq!(
             formatter.format_file(&result, None).unwrap(),
@@ -2978,7 +3069,10 @@ mod tests_formatter {
 
     #[test]
     fn test_standalone_comment_breaks_list() {
-        let src = "(define-trait t ((f (uint\n ;; field\n uint) (response uint uint))))";
+        let src = indoc! {"
+            (define-trait t ((f (uint
+             ;; field
+             uint) (response uint uint))))"};
         let expected = indoc!(
             r#"
             (define-trait t (
@@ -2999,7 +3093,10 @@ mod tests_formatter {
     #[test]
     fn test_comment_in_list_cons() {
         for src in [
-            "(define-constant l (list u1\n ;; c\n u2))",
+            indoc! {"
+                (define-constant l (list u1
+                 ;; c
+                 u2))"},
             "(define-constant l (list u1 ;; c\n u2))",
             "(define-constant l (list 10 ;; size\n uint))",
         ] {
@@ -3028,8 +3125,11 @@ mod tests_formatter {
                 "}, ;; trailing\n",
             ),
             (
-                "(define-private (f)\n  (ok u1)) ;; trailing\n(define-private (g) (ok u2))"
-                    .to_string(),
+                indoc! {"
+                    (define-private (f)
+                      (ok u1)) ;; trailing
+                    (define-private (g) (ok u2))"}
+                .to_string(),
                 "\n) ;; trailing\n",
             ),
         ] {
@@ -3057,8 +3157,18 @@ mod tests_formatter {
             // the line where the sugar fits, so the list must be measured as
             // it prints.
             (
-                "(define-read-only (f)\n  (begin\n    (list (tuple (a x) ;; TODO: x\n      (b none)) (let ((a x) (b none)) true))\n    u1))",
-                "(define-read-only (f)\n  (begin\n    (list { a: x, ;; TODO: x\n      b: none } (let ((a x) (b none)) true))\n    u1))",
+                indoc! {"
+                    (define-read-only (f)
+                      (begin
+                        (list (tuple (a x) ;; TODO: x
+                          (b none)) (let ((a x) (b none)) true))
+                        u1))"},
+                indoc! {"
+                    (define-read-only (f)
+                      (begin
+                        (list { a: x, ;; TODO: x
+                          b: none } (let ((a x) (b none)) true))
+                        u1))"},
             ),
         ] {
             assert_eq!(
@@ -3070,30 +3180,45 @@ mod tests_formatter {
 
     #[test]
     fn test_format_ignore_trailing_comment() {
-        let src = "(begin ;; @format-ignore\n (foo   1) ;; trailing\n (ok true))";
+        let src = indoc! {"
+            (begin ;; @format-ignore
+             (foo   1) ;; trailing
+             (ok true))"};
         let result = format_valid_and_stable(src);
         assert_eq!(result.matches(";; trailing").count(), 1, "{result}");
 
-        let src = ";; @format-ignore\n(foo   1) ;; trailing\n(bar)";
+        let src = indoc! {"
+            ;; @format-ignore
+            (foo   1) ;; trailing
+            (bar)"};
         let result = format_valid_and_stable(src);
         assert_eq!(result.matches(";; trailing").count(), 1, "{result}");
     }
 
     #[test]
     fn test_format_ignore_before_non_list() {
-        let src = "(define-constant x (list\n ;; @format-ignore\n u1\n u2))";
+        let src = indoc! {"
+            (define-constant x (list
+             ;; @format-ignore
+             u1
+             u2))"};
         let result = format_valid_and_stable(src);
         assert!(!result.contains("@format-ignoreu1"), "{result}");
 
-        let src = ";; @format-ignore\n;; @format-ignore\n(foo   1)";
+        let src = indoc! {"
+            ;; @format-ignore
+            ;; @format-ignore
+            (foo   1)"};
         let result = format_valid_and_stable(src);
         assert_eq!(result, format!("{src}\n"));
     }
 
     #[test]
     fn test_format_ignore_without_source() {
-        let src =
-            ";; @format-ignore\n(define-read-only (foo) (ok u1))\n(define-read-only (bar) (ok u2))";
+        let src = indoc! {"
+            ;; @format-ignore
+            (define-read-only (foo) (ok u1))
+            (define-read-only (bar) (ok u2))"};
         let ast =
             clarity::vm::ast::parser::v2::parse(src, StackDepthLimits::for_epoch(DEFAULT_EPOCH))
                 .unwrap();
@@ -3109,9 +3234,19 @@ mod tests_formatter {
 
     #[test]
     fn test_lists_without_leading_atom_are_separated() {
-        let src = "(foo)\n((bar))\n((baz))";
+        let src = indoc! {"
+            (foo)
+            ((bar))
+            ((baz))"};
         let result = format_valid_and_stable(src);
-        assert_eq!(result, "(foo)\n((bar))\n((baz))\n");
+        assert_eq!(
+            result,
+            indoc! {"
+                (foo)
+                ((bar))
+                ((baz))
+            "}
+        );
     }
 
     #[test]

@@ -6,6 +6,7 @@ edition = "2021"
 [dependencies]
 clarity = { workspace = true, default-features = false, features = ["developer-mode"] }
 clarity-types = { workspace = true, features = ["developer-mode"] }
+indoc = { workspace = true }
 ls-types = "0.0.6"
 regex = { workspace = true }
 serde = { workspace = true, features = ["derive"] }
@@ -20,7 +21,6 @@ clarity-static-cost = { path = "../clarity-static-cost" }
 [dev-dependencies]
 clarinet-utils = { path = "../clarinet-utils" }
 divan = { workspace = true }
-indoc = { workspace = true }
 tokio = { workspace = true }
 
 [[bench]]

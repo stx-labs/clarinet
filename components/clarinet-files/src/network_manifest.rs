@@ -1031,6 +1031,7 @@ fn prompt_password(_prompt: String) -> std::io::Result<String> {
 #[cfg(test)]
 mod tests {
     use clarinet_defaults::DEFAULT_EPOCH;
+    use indoc::{formatdoc, indoc};
 
     use super::{DevnetConfigFile, DEFAULT_MINER_WALLET_NAME};
     use crate::{
@@ -1051,7 +1052,10 @@ mod tests {
 
     #[test]
     fn miner_wallet_name_is_never_empty() {
-        let network = "[network]\nname = \"devnet\"\n";
+        let network = indoc! {r#"
+            [network]
+            name = "devnet"
+        "#};
         assert_eq!(
             DevnetConfig::default().miner_wallet_name,
             DEFAULT_MINER_WALLET_NAME
@@ -1060,23 +1064,38 @@ mod tests {
             parse_devnet_settings(network).miner_wallet_name,
             DEFAULT_MINER_WALLET_NAME
         );
-        let blank = format!("{network}[devnet]\nminer_wallet_name = \" \"\n");
+        let blank = formatdoc! {r#"
+            {network}[devnet]
+            miner_wallet_name = " "
+        "#};
         assert_eq!(
             parse_devnet_settings(&blank).miner_wallet_name,
             DEFAULT_MINER_WALLET_NAME
         );
-        let custom = format!("{network}[devnet]\nminer_wallet_name = \"stacks\"\n");
+        let custom = formatdoc! {r#"
+            {network}[devnet]
+            miner_wallet_name = "stacks"
+        "#};
         assert_eq!(parse_devnet_settings(&custom).miner_wallet_name, "stacks");
     }
 
     #[test]
     fn rejects_miner_wallet_names_unsafe_in_urls() {
-        let network = "[network]\nname = \"devnet\"\n";
-        let valid = format!("{network}[devnet]\nminer_wallet_name = \"Miner_2-b\"\n");
+        let network = indoc! {r#"
+            [network]
+            name = "devnet"
+        "#};
+        let valid = formatdoc! {r#"
+            {network}[devnet]
+            miner_wallet_name = "Miner_2-b"
+        "#};
         assert!(try_parse_devnet_settings(&valid).is_ok());
 
         for name in ["miner test", "miner%20test", "a/b", "a\\\"b", "mïner"] {
-            let settings = format!("{network}[devnet]\nminer_wallet_name = \"{name}\"\n");
+            let settings = formatdoc! {r#"
+                {network}[devnet]
+                miner_wallet_name = "{name}"
+            "#};
             let err = try_parse_devnet_settings(&settings).unwrap_err();
             assert!(err.contains("miner_wallet_name"), "{name}: {err}");
         }

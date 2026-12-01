@@ -22,7 +22,7 @@ use clarity::vm::{EvaluationResult, Value};
 use clarity_repl::repl::boot::{BOOT_MAINNET_ADDRESS, BOOT_TESTNET_ADDRESS, SBTC_MAINNET_ADDRESS};
 use clarity_repl::repl::Session;
 use clarity_repl::utils::Environment;
-use indoc::formatdoc;
+use indoc::{formatdoc, indoc};
 use tempfile::TempDir;
 
 /// `deployer`, derived from `TEST_MNEMONIC`.
@@ -587,7 +587,13 @@ async fn mxs_preserves_the_mainnet_principal() {
     let project = Project::new(
         "stacker",
         STACKER_SOURCE,
-        "\n[repl.remote_data]\nenabled = true\napi_url = \"https://api.hiro.so\"\ninitial_height = 522000\n",
+        indoc! {r#"
+
+            [repl.remote_data]
+            enabled = true
+            api_url = "https://api.hiro.so"
+            initial_height = 522000
+        "#},
     );
     assert!(
         project.manifest.repl_settings.remote_data.enabled,
