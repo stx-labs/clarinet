@@ -471,21 +471,30 @@ async fn contract_calls_reject_arguments_with_leftover_bytes() {
 }
 
 #[wasm_bindgen_test]
-async fn it_handles_contract_recipient_address() {
-    let mut sdk = init_sdk().await;
-    sdk.mint_stx("ST1PQHQKV0RJXZFY1DGX8MNSNYVE3VGZJSRTPGZGM".into(), 1000)
-        .unwrap();
-
-    let result = sdk.transfer_stx(&crate::core::TransferSTXArgs::new(
-        1000,
-        "ST1PQHQKV0RJXZFY1DGX8MNSNYVE3VGZJSRTPGZGM.basic-contract".into(), // valid: contract address
-        "ST1PQHQKV0RJXZFY1DGX8MNSNYVE3VGZJSRTPGZGM".into(),
-        None,
-        None,
-    ));
-
-    // contract addresses are valid recipients
-    assert_tx_result(&result.unwrap(), ClarityValue::okay_true());
+async fn it_gates_transfer_recipient_name_length_at_epoch_41() {
+    const SENDER: &str = "ST1PQHQKV0RJXZFY1DGX8MNSNYVE3VGZJSRTPGZGM";
+    for epoch in ["4.0", "4.1"] {
+        for name_len in [40, 41] {
+            let mut sdk = init_sdk().await;
+            sdk.set_epoch(EpochString::new(epoch));
+            sdk.mint_stx(SENDER.into(), 1000).unwrap();
+            let recipient = format!("{SENDER}.{}", "a".repeat(name_len));
+            let result = sdk.transfer_stx(&crate::core::TransferSTXArgs::new(
+                1000,
+                recipient,
+                SENDER.into(),
+                None,
+                None,
+            ));
+            if epoch == "4.1" && name_len == 41 {
+                result.unwrap_err();
+                assert_eq!(sdk.get_account_nonce(SENDER).unwrap(), 0);
+            } else {
+                assert_tx_result(&result.unwrap(), ClarityValue::okay_true());
+                assert_eq!(sdk.get_account_nonce(SENDER).unwrap(), 1);
+            }
+        }
+    }
 }
 
 #[wasm_bindgen_test]

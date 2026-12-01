@@ -95,19 +95,24 @@ fn deployment_warnings_are_once_per_contract_across_check_environments() {
     assert!(stdout.contains("Checking contracts with #[env(simnet)]"));
     assert!(stdout.contains("Checking contracts without #[env(simnet)]"));
     assert_eq!(
-        stderr.matches("cannot be newly deployed").count(),
-        2,
+        stderr
+            .matches("new deployments require the latest Clarity version")
+            .count(),
+        1,
         "{stderr}"
     );
-    for name in ["historical", "my-contract"] {
-        assert_eq!(
-            stderr.matches(&format!("Contract `{name}`")).count(),
-            1,
-            "{stderr}"
-        );
+    assert_eq!(
+        stderr.matches("Contract `historical`").count(),
+        1,
+        "{stderr}"
+    );
+    for name in ["latest", "my-contract"] {
+        assert!(!stderr.contains(&format!("Contract `{name}`")), "{stderr}");
     }
-    assert!(!stderr.contains("Contract `latest`"), "{stderr}");
-    assert!(!stdout.contains("cannot be newly deployed"), "{stdout}");
+    assert!(
+        !stdout.contains("new deployments require the latest Clarity version"),
+        "{stdout}"
+    );
 
     let output = Command::new(env!("CARGO_BIN_EXE_clarinet"))
         .args([
@@ -135,11 +140,14 @@ fn deployment_warnings_are_once_per_contract_across_check_environments() {
             diagnostic["message"]
                 .as_str()
                 .unwrap()
-                .contains("cannot be newly deployed")
+                .contains("new deployments require the latest Clarity version")
         })
         .count();
-    assert_eq!(warnings, 2, "{stdout}");
-    assert!(!stderr.contains("cannot be newly deployed"), "{stderr}");
+    assert_eq!(warnings, 1, "{stdout}");
+    assert!(
+        !stderr.contains("new deployments require the latest Clarity version"),
+        "{stderr}"
+    );
 }
 
 #[test]

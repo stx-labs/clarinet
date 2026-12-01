@@ -2683,6 +2683,56 @@ mod tests {
     }
 
     #[test]
+    fn native_stx_transfer_gates_recipient_name_length_at_epoch_41() {
+        for epoch in [StacksEpochId::Epoch40, StacksEpochId::Epoch41] {
+            for name_len in [40, 41] {
+                let mut session = Session::new_without_boot_contracts(SessionSettings {
+                    epoch_id: Some(epoch),
+                    ..SessionSettings::default()
+                });
+                let sender = session.get_tx_sender();
+                let addr = principal(&sender);
+                let recipient = format!(
+                    "ST2CY5V39NHDPWSXMW9QDT3HC3GD6Q6XX4CFRK9AG.{}",
+                    "a".repeat(name_len)
+                );
+                session
+                    .interpreter
+                    .mint_stx_balance(addr.clone(), 1000)
+                    .unwrap();
+                let result = session.stx_transfer(100, &recipient, PostConditionCheck::Unchecked);
+                if epoch == StacksEpochId::Epoch41 && name_len == 41 {
+                    result.unwrap_err();
+                    assert_eq!(session.get_nonce(&addr).unwrap(), 0);
+                    assert_eq!(
+                        session.interpreter.get_balance_for_account(&sender, "STX"),
+                        1000
+                    );
+                    assert_eq!(
+                        session
+                            .interpreter
+                            .get_balance_for_account(&recipient, "STX"),
+                        0
+                    );
+                } else {
+                    result.unwrap();
+                    assert_eq!(session.get_nonce(&addr).unwrap(), 1);
+                    assert_eq!(
+                        session.interpreter.get_balance_for_account(&sender, "STX"),
+                        900
+                    );
+                    assert_eq!(
+                        session
+                            .interpreter
+                            .get_balance_for_account(&recipient, "STX"),
+                        100
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
     fn an_underfunded_native_stx_transfer_is_rejected_without_a_nonce() {
         let mut session = Session::new(SessionSettings::default());
         let sender = "ST1SJ3DTE5DN7X54YDH5D64R3BCB6A2AG2ZQ8YPD5";

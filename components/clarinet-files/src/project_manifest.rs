@@ -2,6 +2,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 
+use clarinet_defaults::{DEFAULT_CLARITY_VERSION, DEFAULT_EPOCH};
 use clarity::types::StacksEpochId;
 use clarity::vm::diagnostic::{Diagnostic, Level};
 use clarity::vm::types::PrincipalData;
@@ -520,7 +521,12 @@ impl ProjectManifest {
             }
         };
 
-        let deployment_version = ClarityVersion::default_for_epoch(StacksEpochId::Epoch41);
+        let deployment_version = DEFAULT_CLARITY_VERSION;
+        let deployment_timing = if DEFAULT_EPOCH >= StacksEpochId::Epoch41 {
+            "Since epoch 4.1"
+        } else {
+            "Starting with epoch 4.1"
+        };
         config.diagnostics.extend(
             config_contracts
                 .values()
@@ -528,14 +534,14 @@ impl ProjectManifest {
                 .map(|contract| Diagnostic {
                     level: Level::Warning,
                     message: stacks_common::bounded_format!(
-                        "Contract `{}` resolves to epoch {} / {} and cannot be newly deployed at that Clarity version in epoch 4.1 or later. Existing deployed contracts remain callable.",
+                        "Contract `{}` resolves to epoch {} / {}. {deployment_timing}, new deployments require the latest Clarity version. Existing deployed contracts remain callable.",
                         contract.name,
                         contract.epoch.resolve(),
                         contract.clarity_version,
                     ),
                     spans: vec![],
                     suggestion: Some(format!(
-                        "Test the source under {deployment_version}, then set epoch = \"4.1\" and clarity_version = {} in [contracts.{}] before deploying to a 4.1+ network.",
+                        "Test the source under {deployment_version}, then set epoch = \"latest\" and clarity_version = {} in [contracts.{}] before deploying to a 4.1+ network.",
                         clarity_repl::repl::clarity_version_to_u8(deployment_version),
                         contract.name,
                     )),
@@ -912,48 +918,62 @@ mod tests {
             clarity_version = 1
             [contracts.second]
             path = "contracts/second.clar"
-            epoch = "4.0"
-            clarity_version = 6
+            epoch = "3.4"
+            clarity_version = 5
         "#})
         .unwrap();
 
         assert_eq!(manifest.diagnostics.len(), 2);
         for (diagnostic, name, epoch, version) in [
             (&manifest.diagnostics[0], "first", "2.1", "Clarity 1"),
-            (&manifest.diagnostics[1], "second", "4.0", "Clarity 6"),
+            (&manifest.diagnostics[1], "second", "3.4", "Clarity 5"),
         ] {
             assert_eq!(diagnostic.level, Level::Warning);
             assert!(diagnostic.message.contains(&format!("`{name}`")));
             assert!(diagnostic
                 .message
                 .contains(&format!("epoch {epoch} / {version}")));
-            assert!(diagnostic.message.contains("cannot be newly deployed"));
+            assert!(diagnostic
+                .message
+                .contains("new deployments require the latest Clarity version"));
+            let deployment_timing = if DEFAULT_EPOCH >= StacksEpochId::Epoch41 {
+                "Since epoch 4.1"
+            } else {
+                "Starting with epoch 4.1"
+            };
+            assert!(diagnostic.message.contains(deployment_timing));
             assert!(diagnostic
                 .message
                 .contains("Existing deployed contracts remain callable"));
             let remedy = diagnostic.suggestion.as_ref().unwrap();
-            assert!(remedy.contains("Test the source under Clarity 7"));
+            assert!(remedy.contains(&format!("Test the source under {DEFAULT_CLARITY_VERSION}")));
+            assert!(remedy.contains("epoch = \"latest\""));
+            assert!(remedy.contains(&format!(
+                "clarity_version = {}",
+                clarity_repl::repl::clarity_version_to_u8(DEFAULT_CLARITY_VERSION)
+            )));
             assert!(remedy.contains(&format!("[contracts.{name}]")));
         }
     }
 
     #[test]
     fn test_deployment_warnings_use_resolved_versions() {
-        let manifest = parse_manifest(indoc! {r#"
+        let default_version = clarity_repl::repl::clarity_version_to_u8(DEFAULT_CLARITY_VERSION);
+        let manifest = parse_manifest(&formatdoc! {r#"
             [project]
             name = "defaults"
             [contracts.omitted]
             path = "contracts/omitted.clar"
             [contracts.inferred]
             path = "contracts/inferred.clar"
-            epoch = "4.0"
+            epoch = "3.4"
             [contracts.current]
             path = "contracts/current.clar"
-            epoch = "4.1"
-            clarity_version = 7
+            epoch = "latest"
+            clarity_version = {default_version}
             [contracts.current_inferred]
             path = "contracts/current-inferred.clar"
-            epoch = "4.1"
+            epoch = "latest"
         "#})
         .unwrap();
 
@@ -964,7 +984,7 @@ mod tests {
         }));
         assert!(manifest.diagnostics.iter().any(|diagnostic| {
             diagnostic.message.contains("`inferred`")
-                && diagnostic.message.contains("epoch 4.0 / Clarity 6")
+                && diagnostic.message.contains("epoch 3.4 / Clarity 5")
         }));
         assert_eq!(
             manifest.contracts["omitted"].clarity_version,
@@ -976,8 +996,16 @@ mod tests {
         );
         assert_eq!(
             manifest.contracts["current_inferred"].clarity_version,
-            ClarityVersion::Clarity7
+            DEFAULT_CLARITY_VERSION
         );
+        assert_eq!(
+            manifest.contracts["current"].clarity_version,
+            DEFAULT_CLARITY_VERSION
+        );
+        assert!(manifest.diagnostics.iter().all(|diagnostic| {
+            !diagnostic.message.contains("`current`")
+                && !diagnostic.message.contains("`current_inferred`")
+        }));
     }
 
     #[test]

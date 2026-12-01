@@ -715,6 +715,7 @@ mod lsp_tests {
     use std::collections::HashMap;
     use std::path::PathBuf;
 
+    use clarinet_defaults::DEFAULT_CLARITY_VERSION;
     use clarinet_utils::DEFAULT_DEPLOYER_MNEMONIC;
     use clarity::vm::diagnostic::Level;
     use clarity::vm::ClarityVersion;
@@ -841,19 +842,20 @@ mod lsp_tests {
 
     impl TestFileAccessor {
         fn new(contract: String) -> Self {
-            let project_manifest = indoc! {r#"
+            let clarity_version =
+                clarity_repl::repl::clarity_version_to_u8(DEFAULT_CLARITY_VERSION);
+            let project_manifest = formatdoc! {r#"
                 [project]
                 name = 'test-project'
 
                 [contracts.counter]
                 path = 'contracts/test.clar'
                 epoch = 'latest'
-                clarity_version = 3
+                clarity_version = {clarity_version}
 
                 [linter.groups]
                 all = false
-            "#}
-            .to_string();
+            "#};
 
             let network_manifest = formatdoc! {r#"
                 [network]
@@ -885,17 +887,18 @@ mod lsp_tests {
         /// The same project with the default lint configuration, instead of the
         /// `[linter.groups] all = false` the other tests use.
         fn with_default_lints(contract: String) -> Self {
+            let clarity_version =
+                clarity_repl::repl::clarity_version_to_u8(DEFAULT_CLARITY_VERSION);
             Self {
-                project_manifest: indoc! {r#"
+                project_manifest: formatdoc! {r#"
                     [project]
                     name = 'test-project'
 
                     [contracts.counter]
                     path = 'contracts/test.clar'
                     epoch = 'latest'
-                    clarity_version = 3
-                "#}
-                .to_string(),
+                    clarity_version = {clarity_version}
+                "#},
                 ..Self::new(contract)
             }
         }
@@ -1345,7 +1348,7 @@ mod lsp_tests {
         let contract_path = get_root_path().join("contracts/test.clar");
         editor_state.insert_active_contract(
             contract_path,
-            ClarityVersion::Clarity3,
+            DEFAULT_CLARITY_VERSION,
             None,
             source.to_string(),
         );
@@ -1379,10 +1382,7 @@ mod lsp_tests {
     async fn test_removed_analysis_settings_publish_and_clear_manifest_diagnostics() {
         let mut file_accessor =
             TestFileAccessor::new("(define-read-only (get-count) u0)".to_string());
-        let clean_manifest = file_accessor
-            .project_manifest
-            .replace("epoch = 'latest'", "epoch = '4.1'")
-            .replace("clarity_version = 3", "clarity_version = 7");
+        let clean_manifest = file_accessor.project_manifest.clone();
         file_accessor.project_manifest = clean_manifest.replacen(
             "name = 'test-project'",
             "name = 'test-project'\nanalysis = ['check_checker']",
@@ -1939,7 +1939,7 @@ mod lsp_tests {
         let file_accessor = TestFileAccessor::new(source.to_string());
         let mut editor_state_input = EditorStateInput::Owned(EditorState::new());
 
-        // Populate cache normally. Manifest specifies clarity_version = 3.
+        // Populate cache normally under the default Clarity version.
         process_notification(
             LspNotification::ContractSaved(PathBuf::from("test.clar")),
             &mut editor_state_input,
@@ -1952,9 +1952,8 @@ mod lsp_tests {
             .unwrap()
             .expect("cache should be populated");
         assert_eq!(
-            original_version,
-            ClarityVersion::Clarity3,
-            "sanity: manifest pins clarity_version = 3"
+            original_version, DEFAULT_CLARITY_VERSION,
+            "sanity: manifest pins the default Clarity version"
         );
 
         // Poison the entry with a different version. `matches()` should

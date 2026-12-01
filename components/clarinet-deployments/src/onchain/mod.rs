@@ -294,6 +294,13 @@ fn public_network_epoch(
     deployment: &DeploymentSpecification,
     stacks_rpc: &StacksRpc,
 ) -> Result<Option<StacksEpochId>, String> {
+    if !matches!(
+        deployment.network,
+        StacksNetwork::Mainnet | StacksNetwork::Testnet
+    ) {
+        return Ok(None);
+    }
+
     let has_publishes = deployment.plan.batches.iter().any(|batch| {
         batch.transactions.iter().any(|tx| {
             matches!(
@@ -303,12 +310,7 @@ fn public_network_epoch(
             )
         })
     });
-    if has_publishes
-        && matches!(
-            deployment.network,
-            StacksNetwork::Mainnet | StacksNetwork::Testnet
-        )
-    {
+    if has_publishes {
         stacks_rpc
             .get_pox_info()
             .map(|pox| Some(pox.current_epoch))
@@ -953,19 +955,27 @@ pub fn apply_on_chain_deployment(
                 }
             }
         }
-        // Activation can happen while waiting for an earlier batch to confirm.
-        match public_network_epoch(&deployment, &stacks_rpc) {
-            Ok(Some(active)) if active != StacksEpochId::from(epoch) => {
-                let _ = deployment_event_tx.send(DeploymentEvent::Interrupted(
-                    "target network epoch changed; regenerate the deployment plan before publishing".into(),
-                ));
-                return;
+        // Activation only invalidates batches that still have publishes to send.
+        if batch.iter().any(|tracker| {
+            matches!(
+                &tracker.status,
+                TransactionStatus::Encoded(transaction, _)
+                    if matches!(transaction.payload, TransactionPayload::SmartContract(..))
+            )
+        }) {
+            match public_network_epoch(&deployment, &stacks_rpc) {
+                Ok(Some(active)) if active != StacksEpochId::from(epoch) => {
+                    let _ = deployment_event_tx.send(DeploymentEvent::Interrupted(
+                        "target network epoch changed; regenerate the deployment plan before publishing".into(),
+                    ));
+                    return;
+                }
+                Err(e) => {
+                    let _ = deployment_event_tx.send(DeploymentEvent::Interrupted(e));
+                    return;
+                }
+                _ => {}
             }
-            Err(e) => {
-                let _ = deployment_event_tx.send(DeploymentEvent::Interrupted(e));
-                return;
-            }
-            _ => {}
         }
 
         let mut ongoing_batch = BTreeMap::new();
@@ -1180,6 +1190,146 @@ mod tests {
                 {"epoch_id": "Epoch42", "start_height": 300, "end_height": 400}
             ]
         })
+    }
+
+    #[test]
+    fn epoch_activation_only_interrupts_later_batches_with_publishes() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::sync::Arc;
+
+        for next_transaction in ["transfer", "call", "publish"] {
+            let mut server = mockito::Server::new();
+            let manifest = test_network_manifest();
+            let active = Arc::new(AtomicBool::new(false));
+            let pox_active = Arc::clone(&active);
+            let source_active = Arc::clone(&active);
+            let _pox = server
+                .mock("GET", "/v2/pox")
+                .with_header("content-type", "application/json")
+                .with_body_from_request(move |_| {
+                    pox_response(if pox_active.load(Ordering::SeqCst) {
+                        StacksEpochId::Epoch41
+                    } else {
+                        StacksEpochId::Epoch40
+                    })
+                    .to_string()
+                    .into_bytes()
+                })
+                .create();
+            let _info = server
+                .mock("GET", "/v2/info")
+                .with_header("content-type", "application/json")
+                .with_body(
+                    serde_json::to_string(&NodeInfo {
+                        burn_block_height: 1,
+                        stacks_tip_height: 1,
+                        ..NodeInfo::default()
+                    })
+                    .unwrap(),
+                )
+                .create();
+            let _nonce = server
+                .mock("GET", format!("/v2/accounts/{TEST_DEPLOYER}").as_str())
+                .with_header("content-type", "application/json")
+                .with_body_from_request(move |_| {
+                    let nonce = if active.load(Ordering::SeqCst) { 10 } else { 0 };
+                    format!(
+                        r#"{{"balance":"0","nonce":{nonce},"balance_proof":"","nonce_proof":""}}"#
+                    )
+                    .into_bytes()
+                })
+                .create();
+            let confirmed = server
+                .mock(
+                    "GET",
+                    format!("/v2/contracts/source/{TEST_DEPLOYER}/first").as_str(),
+                )
+                .with_header("content-type", "application/json")
+                .with_body_from_request(move |_| {
+                    source_active.store(true, Ordering::SeqCst);
+                    br#"{"source":"(define-read-only (get-value) u1)","publish_height":1}"#.to_vec()
+                })
+                .expect(1)
+                .create();
+            let posted = server
+                .mock("POST", "/v2/transactions")
+                .with_header("content-type", "application/json")
+                .with_body(r#""txid""#)
+                .expect(if next_transaction == "publish" { 1 } else { 2 })
+                .create();
+            let sender = PrincipalData::parse_standard_principal(TEST_DEPLOYER).unwrap();
+            let publish = |name: &str| {
+                TransactionSpecification::ContractPublish(ContractPublishSpecification {
+                    contract_name: ContractName::try_from(name).unwrap(),
+                    expected_sender: sender.clone(),
+                    location: "test.clar".into(),
+                    source: "(define-read-only (get-value) u1)".into(),
+                    clarity_version: ClarityVersion::Clarity6,
+                    cost: 0,
+                    anchor_block_only: true,
+                })
+            };
+            let next = match next_transaction {
+                "transfer" => {
+                    TransactionSpecification::StxTransfer(crate::types::StxTransferSpecification {
+                        expected_sender: sender.clone(),
+                        recipient: PrincipalData::parse(BOOT_TESTNET_ADDRESS).unwrap(),
+                        mstx_amount: 1,
+                        memo: [0; 34],
+                        cost: 0,
+                        anchor_block_only: true,
+                    })
+                }
+                "call" => TransactionSpecification::ContractCall(
+                    crate::types::ContractCallSpecification {
+                        contract_id: QualifiedContractIdentifier::parse(&format!(
+                            "{TEST_DEPLOYER}.first"
+                        ))
+                        .unwrap(),
+                        expected_sender: sender.clone(),
+                        method: "get-value".try_into().unwrap(),
+                        parameters: vec![],
+                        cost: 0,
+                        anchor_block_only: true,
+                    },
+                ),
+                _ => publish("second"),
+            };
+            let mut deployment = deployment_with_remaps(StacksNetwork::Testnet, None);
+            deployment.plan.batches = vec![
+                TransactionsBatchSpecification {
+                    id: 0,
+                    epoch: Some(EpochSpec::Epoch4_0),
+                    transactions: vec![publish("first")],
+                },
+                TransactionsBatchSpecification {
+                    id: 1,
+                    epoch: Some(EpochSpec::Epoch4_0),
+                    transactions: vec![next],
+                },
+            ];
+            let (events, received) = std::sync::mpsc::channel();
+            let (commands, command_rx) = std::sync::mpsc::channel();
+            commands.send(DeploymentCommand::Start).unwrap();
+            apply_on_chain_deployment(
+                manifest,
+                deployment,
+                events,
+                command_rx,
+                Some(server.url()),
+                Some(server.url()),
+            );
+            let outcome = received.try_iter().last().unwrap();
+            if next_transaction == "publish" {
+                assert!(
+                    matches!(outcome, DeploymentEvent::Interrupted(message) if message.contains("epoch changed"))
+                );
+            } else {
+                assert!(matches!(outcome, DeploymentEvent::DeploymentCompleted));
+            }
+            confirmed.assert();
+            posted.assert();
+        }
     }
 
     #[test]

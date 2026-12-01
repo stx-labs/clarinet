@@ -1312,9 +1312,9 @@ pub fn main() {
             let manifest = load_manifest_or_exit(cmd.manifest_path, false);
             let mut manifest_diagnostics = if cmd.output_format == OutputFormat::Standard {
                 display_manifest_diagnostics(&manifest);
-                Vec::new()
+                &[]
             } else {
-                manifest.diagnostics.clone()
+                manifest.diagnostics.as_slice()
             };
             let mut exit_codes = Vec::new();
             let mut global_found_env_simnet = false;
@@ -1355,7 +1355,8 @@ pub fn main() {
                                 .or_default()
                                 .extend(
                                     std::mem::take(&mut manifest_diagnostics)
-                                        .into_iter()
+                                        .iter()
+                                        .cloned()
                                         .map(LintDiagnostic::from),
                                 );
                         }

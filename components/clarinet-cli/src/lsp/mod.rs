@@ -127,7 +127,9 @@ fn assert_counter_diagnostics(
     for name in ["counter", "counter-2"] {
         assert!(warnings.iter().any(|w| {
             w.diagnostic.message.contains(&format!("`{name}`"))
-                && w.diagnostic.message.contains("cannot be newly deployed")
+                && w.diagnostic
+                    .message
+                    .contains("new deployments require the latest Clarity version")
         }));
     }
     assert!(response
@@ -175,7 +177,7 @@ fn test_opening_simple_nft_manifest_should_return_fresh_analysis() {
     assert!(warnings[0]
         .diagnostic
         .message
-        .contains("cannot be newly deployed"));
+        .contains("new deployments require the latest Clarity version"));
     // default lints emit 2 warnings and 3 notes for simple-nft.clar
     assert_eq!(contract_diags[0].1.len(), 5);
 }

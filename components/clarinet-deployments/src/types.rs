@@ -75,6 +75,7 @@ impl EpochSpec {
 impl From<StacksEpochId> for EpochSpec {
     fn from(epoch: StacksEpochId) -> Self {
         match epoch {
+            StacksEpochId::Epoch10 => unreachable!("epoch 1.0 is not supported"),
             StacksEpochId::Epoch20 => EpochSpec::Epoch2_0,
             StacksEpochId::Epoch2_05 => EpochSpec::Epoch2_05,
             StacksEpochId::Epoch21 => EpochSpec::Epoch2_1,
@@ -88,7 +89,6 @@ impl From<StacksEpochId> for EpochSpec {
             StacksEpochId::Epoch33 => EpochSpec::Epoch3_3,
             StacksEpochId::Epoch34 => EpochSpec::Epoch3_4,
             StacksEpochId::Epoch40 => EpochSpec::Epoch4_0,
-            StacksEpochId::Epoch10 => unreachable!("epoch 1.0 is not supported"),
             StacksEpochId::Epoch41 => EpochSpec::Epoch4_1,
         }
     }
