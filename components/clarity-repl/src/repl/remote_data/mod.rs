@@ -428,6 +428,45 @@ mod tests {
         );
     }
 
+    const BURN_HASH: &str = "000000000000000000012f34a6727bf7dc9ceae203022cb14a3b37fe8de0e6ad";
+
+    /// A server whose sortitions route needs auth and whose Bitcoin block has `hash`.
+    fn server_without_sortitions(hash: serde_json::Value) -> mockito::ServerGuard {
+        let mut server = mockito::Server::new();
+        server
+            .mock("GET", "/v3/sortitions/burn_height/882262")
+            .with_status(401)
+            .create();
+        server
+            .mock("GET", "/extended/v3/bitcoin-blocks/882262")
+            .with_status(200)
+            .with_header("content-type", "application/json")
+            .with_body(serde_json::json!({ "height": 882262, "hash": hash }).to_string())
+            .create();
+        server
+    }
+
+    #[test]
+    fn fetch_sortition_falls_back_to_the_bitcoin_block_hash() {
+        let server = server_without_sortitions(format!("0x{BURN_HASH}").into());
+
+        let sortition = HttpClient::new(ApiUrl(server.url())).fetch_sortition(882262);
+
+        assert_eq!(
+            sortition.burn_block_hash,
+            BurnchainHeaderHash::from_hex(BURN_HASH).unwrap()
+        );
+    }
+
+    #[test]
+    fn fetch_sortition_derives_a_hash_when_the_bitcoin_block_has_none() {
+        let server = server_without_sortitions(serde_json::Value::Null);
+
+        let sortition = HttpClient::new(ApiUrl(server.url())).fetch_sortition(882262);
+
+        assert_eq!(sortition.burn_block_hash.0[0..4], 882262_u32.to_be_bytes());
+    }
+
     #[test]
     fn test_http_client_fetch_block() {
         let mut server = mockito::Server::new();
