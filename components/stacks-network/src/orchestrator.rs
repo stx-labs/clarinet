@@ -133,7 +133,6 @@ struct MempoolLoadInfo {
 pub struct ServicesMapHosts {
     pub bitcoin_node_host: String,
     pub stacks_node_host: String,
-    pub stacks_api_host: String,
     pub postgres_host: String,
     pub stacks_explorer_host: String,
     pub bitcoin_explorer_host: String,
@@ -344,7 +343,6 @@ impl DevnetOrchestrator {
                 bitcoin_node_host: format!("{}:{}", gateway, devnet_config.bitcoin_node_rpc_port),
                 stacks_node_host: format!("{}:{}", gateway, devnet_config.stacks_node_rpc_port),
                 postgres_host: format!("{}:{}", gateway, devnet_config.postgres_port),
-                stacks_api_host: format!("{}:{}", gateway, devnet_config.stacks_api_port),
                 stacks_explorer_host: format!("{}:{}", gateway, devnet_config.stacks_explorer_port),
                 bitcoin_explorer_host: format!(
                     "{}:{}",
@@ -356,7 +354,6 @@ impl DevnetOrchestrator {
                 bitcoin_node_host: format!("localhost:{}", devnet_config.bitcoin_node_rpc_port),
                 stacks_node_host: format!("localhost:{}", devnet_config.stacks_node_rpc_port),
                 postgres_host: format!("localhost:{}", devnet_config.postgres_port),
-                stacks_api_host: format!("localhost:{}", devnet_config.stacks_api_port),
                 stacks_explorer_host: format!("localhost:{}", devnet_config.stacks_explorer_port),
                 bitcoin_explorer_host: format!("localhost:{}", devnet_config.bitcoin_explorer_port),
             }

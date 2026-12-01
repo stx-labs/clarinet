@@ -1703,7 +1703,6 @@ mod test_rpc_client {
 
     fn test_services_map_hosts(mock_url: &str) -> ServicesMapHosts {
         ServicesMapHosts {
-            stacks_api_host: "localhost".to_string(),
             stacks_node_host: mock_url.trim_prefix("http://").to_string(),
             bitcoin_node_host: "localhost".to_string(),
             bitcoin_explorer_host: "localhost".to_string(),
@@ -1999,5 +1998,17 @@ mod test_rpc_client {
         nonce_mock.assert();
         sortition_mock.assert();
         tx_mock.assert();
+    }
+
+    #[test]
+    fn get_sortition_fails_when_the_node_has_none() {
+        let mut stacks_rpc = MockStacksRpc::new();
+        let _sortition = stacks_rpc.no_sortition_mock(100);
+
+        let error = StacksRpc::new(&stacks_rpc.url)
+            .get_sortition(100)
+            .unwrap_err();
+
+        assert_eq!(error.to_string(), "no sortition at burn height 100");
     }
 }

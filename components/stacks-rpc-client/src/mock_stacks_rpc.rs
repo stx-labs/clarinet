@@ -94,6 +94,14 @@ impl MockStacksRpc {
         )
     }
 
+    pub fn no_sortition_mock(&mut self, burn_height: u64) -> Mock {
+        self.json_mock(
+            &format!("/v3/sortitions/burn_height/{burn_height}"),
+            200,
+            "[]",
+        )
+    }
+
     /// Matches only a body carrying `amount` as a serialized Clarity uint.
     pub fn tx_carrying_amount_mock(&mut self, amount: u128, tx_id: &str) -> Mock {
         let needle = Value::UInt(amount).serialize_to_vec().unwrap();
