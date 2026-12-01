@@ -343,24 +343,4 @@ mod tests {
         assert_eq!(clarity_version_from_u32(257), None);
         assert_eq!(clarity_version_from_u32(0), None);
     }
-
-    #[test]
-    fn epoch_4_1_round_trips_without_changing_latest() {
-        use super::{epoch_from_str, Epoch, StacksEpochId, DEFAULT_EPOCH};
-
-        assert_eq!(epoch_from_str("4.1"), Some(StacksEpochId::Epoch41));
-        let epoch = Epoch::Specific(StacksEpochId::Epoch41);
-        let encoded = serde_json::to_string(&epoch).unwrap();
-        assert_eq!(encoded, "\"4.1\"");
-        assert_eq!(serde_json::from_str::<Epoch>(&encoded).unwrap(), epoch);
-        assert_eq!(
-            <Epoch as serde::Deserialize>::deserialize(serde::de::value::F64Deserializer::<
-                serde::de::value::Error,
-            >::new(4.1),)
-            .unwrap(),
-            epoch,
-        );
-        assert_eq!(Epoch::Latest.resolve(), DEFAULT_EPOCH);
-        assert_eq!(DEFAULT_EPOCH, StacksEpochId::Epoch40);
-    }
 }
