@@ -1485,28 +1485,25 @@ impl ClarityInterpreter {
                 eval_hooks,
             );
         }
+        let rejected = |error| ContractCallFailure {
+            error: ContractCallError::Uncategorized(error),
+            inclusion: BlockInclusion::Rejected,
+            receipt: None,
+        };
         // Deployments check this before parsing, and transfers carry no post-conditions.
         terms
             .post_conditions
             .validate_for_epoch(epoch)
-            .map_err(|error| ContractCallFailure {
-                error: ContractCallError::Uncategorized(error),
-                inclusion: BlockInclusion::Rejected,
-                receipt: None,
-            })?;
+            .map_err(rejected)?;
         // The node applies this to the wire format, which simnet calls skip.
         if epoch.enforces_contract_name_length_limit()
             && args
                 .iter()
                 .any(|arg| arg.contains_overlong_contract_name().unwrap_or(true))
         {
-            return Err(ContractCallFailure {
-                error: ContractCallError::Uncategorized(
-                    stacks_transactions::OverlongContractName::ContractCallArgument.to_string(),
-                ),
-                inclusion: BlockInclusion::Rejected,
-                receipt: None,
-            });
+            return Err(rejected(
+                stacks_transactions::OverlongContractName::ContractCallArgument.to_string(),
+            ));
         }
         let sender: PrincipalData = self.tx_sender.clone().into();
         self.execute_transaction_payload(

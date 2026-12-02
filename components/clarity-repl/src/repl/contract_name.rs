@@ -14,8 +14,6 @@ pub struct DeployableContractName(ContractName);
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum InvalidContractName {
-    #[error("contract name is empty")]
-    Empty,
     #[error(
         "contract name '{name}' is {} bytes long, the limit is {}",
         .name.len(),
@@ -32,15 +30,19 @@ impl FromStr for DeployableContractName {
     type Err = InvalidContractName;
 
     fn from_str(name: &str) -> Result<Self, Self::Err> {
-        if name.is_empty() {
-            return Err(InvalidContractName::Empty);
-        }
         if name.len() > CONTRACT_MAX_NAME_LENGTH {
             return Err(InvalidContractName::TooLong { name: name.into() });
         }
         ContractName::try_from(name)
             .map(Self)
             .map_err(|_| InvalidContractName::Malformed { name: name.into() })
+    }
+}
+
+/// Lets `?` report the error from the many functions returning `Result<_, String>`.
+impl From<InvalidContractName> for String {
+    fn from(error: InvalidContractName) -> Self {
+        error.to_string()
     }
 }
 
@@ -89,11 +91,7 @@ mod tests {
 
     #[test]
     fn rejects_malformed_names() {
-        assert_eq!(
-            "".parse::<DeployableContractName>(),
-            Err(InvalidContractName::Empty)
-        );
-        for name in ["1abc", "-abc", "a$b", "a.b", "a b", "é"] {
+        for name in ["", "1abc", "-abc", "a$b", "a.b", "a b", "é"] {
             assert_eq!(
                 name.parse::<DeployableContractName>(),
                 Err(InvalidContractName::Malformed { name: name.into() }),

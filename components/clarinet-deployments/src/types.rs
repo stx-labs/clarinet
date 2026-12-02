@@ -617,8 +617,7 @@ impl ContractPublishSpecification {
     ) -> Result<ContractPublishSpecification, String> {
         let contract_name: ContractName = specs
             .contract_name
-            .parse::<DeployableContractName>()
-            .map_err(|e| e.to_string())?
+            .parse::<DeployableContractName>()?
             .into();
 
         let Ok(expected_sender) = PrincipalData::parse_standard_principal(&specs.expected_sender)
@@ -811,8 +810,7 @@ impl EmulatedContractPublishSpecification {
     ) -> Result<EmulatedContractPublishSpecification, String> {
         let contract_name: ContractName = specs
             .contract_name
-            .parse::<DeployableContractName>()
-            .map_err(|e| e.to_string())?
+            .parse::<DeployableContractName>()?
             .into();
 
         let Ok(emulated_sender) = PrincipalData::parse_standard_principal(&specs.emulated_sender)

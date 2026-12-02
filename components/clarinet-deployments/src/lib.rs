@@ -1293,10 +1293,7 @@ pub async fn generate_default_deployment_with_cache(
     };
 
     for (name, contract_config) in manifest.contracts.iter() {
-        let contract_name: ContractName = name
-            .parse::<DeployableContractName>()
-            .map_err(|e| e.to_string())?
-            .into();
+        let contract_name: ContractName = name.parse::<DeployableContractName>()?.into();
 
         let deployer = match &contract_config.deployer {
             ContractDeployer::DefaultDeployer => default_deployer,

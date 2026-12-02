@@ -639,23 +639,23 @@ impl NetworkManifest {
                 ));
             }
 
+            let miner_coinbase_recipient = devnet_config
+                .miner_coinbase_recipient
+                .take()
+                .unwrap_or_else(|| miner_stx_address.clone());
             // stacks-node refuses to start with a recipient it can't pay.
-            let miner_coinbase_recipient = match devnet_config.miner_coinbase_recipient.take() {
-                None => miner_stx_address.clone(),
-                Some(recipient) => match PrincipalData::parse(&recipient) {
-                    Ok(principal) if principal.has_overlong_contract_name() => {
-                        return Err(format!(
-                            "Invalid miner_coinbase_recipient \"{recipient}\": the contract name is longer than {CONTRACT_MAX_NAME_LENGTH} bytes"
-                        ));
-                    }
-                    Ok(_) => recipient,
-                    Err(_) => {
-                        return Err(format!(
-                            "Invalid miner_coinbase_recipient \"{recipient}\": not a valid address or contract identifier"
-                        ));
-                    }
-                },
+            let unpayable = match PrincipalData::parse(&miner_coinbase_recipient) {
+                Ok(principal) if principal.has_overlong_contract_name() => Some(format!(
+                    "the contract name is longer than {CONTRACT_MAX_NAME_LENGTH} bytes"
+                )),
+                Ok(_) => None,
+                Err(_) => Some("not a valid address or contract identifier".into()),
             };
+            if let Some(reason) = unpayable {
+                return Err(format!(
+                    "Invalid miner_coinbase_recipient \"{miner_coinbase_recipient}\": {reason}"
+                ));
+            }
 
             let stacker_mnemonic = devnet_config
                 .stacker_mnemonic

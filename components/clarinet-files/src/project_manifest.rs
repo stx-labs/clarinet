@@ -320,9 +320,7 @@ impl ProjectManifest {
         config_contracts: &mut BTreeMap<String, ClarityContract>,
         contracts_settings: &mut HashMap<PathBuf, ClarityContractMetadata>,
     ) -> Result<(), String> {
-        contract_name
-            .parse::<DeployableContractName>()
-            .map_err(|e| e.to_string())?;
+        contract_name.parse::<DeployableContractName>()?;
 
         let code_source = match PathBuf::from_str(contract_path) {
             Ok(path) => ClarityCodeSource::ContractOnDisk(path),

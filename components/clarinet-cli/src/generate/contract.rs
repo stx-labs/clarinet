@@ -99,9 +99,7 @@ impl GetChangesForNewContract {
     }
 
     pub fn run(&mut self, include_test: bool) -> Result<Vec<Changes>, String> {
-        self.contract_name
-            .parse::<DeployableContractName>()
-            .map_err(|e| e.to_string())?;
+        self.contract_name.parse::<DeployableContractName>()?;
         self.create_template_contract()?;
         if include_test {
             self.create_template_test()?;
