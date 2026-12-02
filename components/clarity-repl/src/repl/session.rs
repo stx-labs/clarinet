@@ -21,7 +21,6 @@ use comfy_table::Table;
 use serde::Serialize;
 use stacks_common::bounded_format;
 
-use super::contract_name::DeployableContractName;
 use super::diagnostic::output_diagnostic;
 use super::hooks::logger::LoggerHook;
 use super::hooks::perf::{CostField, PerfHook};
@@ -956,26 +955,27 @@ impl Session {
             return Err(ExecutionError::rejected(vec![diagnostic]));
         }
 
-        if current_epoch.rejects_transient_contracts()
-            && contract.name.as_str() == TRANSIENT_CONTRACT_NAME
-        {
+        // A publish under any other name can't be serialized, in any epoch.
+        let name = match contract.published_name() {
+            Ok(name) => name,
+            Err(error) => {
+                let diagnostic = Diagnostic {
+                    level: Level::Error,
+                    message: bounded_format!("{error}"),
+                    spans: vec![],
+                    suggestion: None,
+                };
+                return Err(ExecutionError::rejected(vec![diagnostic]));
+            }
+        };
+
+        if current_epoch.rejects_transient_contracts() && name.as_str() == TRANSIENT_CONTRACT_NAME {
             let diagnostic = Diagnostic {
                 level: Level::Error,
                 message: bounded_format!(
                     "Transient contract not supported in Epoch {}",
                     current_epoch
                 ),
-                spans: vec![],
-                suggestion: None,
-            };
-            return Err(ExecutionError::rejected(vec![diagnostic]));
-        }
-
-        // A publish under any other name can't be serialized, in any epoch.
-        if let Err(error) = contract.name.parse::<DeployableContractName>() {
-            let diagnostic = Diagnostic {
-                level: Level::Error,
-                message: bounded_format!("{error}"),
                 spans: vec![],
                 suggestion: None,
             };
@@ -2828,6 +2828,15 @@ mod tests {
             message.contains("is 41 bytes long, the limit is 40"),
             "{message}"
         );
+
+        // A contract identifier given as deployer carries the published name.
+        let mut contract = contract(40);
+        contract.deployer = ContractDeployer::ContractIdentifier(
+            QualifiedContractIdentifier::parse(&format!("{deployer}.{}", "a".repeat(41))).unwrap(),
+        );
+        let error = deploy(&contract).unwrap_err();
+        assert!(!error.inclusion.is_included());
+
         // Only the first deploy was charged.
         assert_eq!(session.get_nonce(&principal(deployer)).unwrap(), 1);
     }

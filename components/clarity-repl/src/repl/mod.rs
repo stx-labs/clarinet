@@ -25,6 +25,7 @@ use clarinet_defaults::DEFAULT_EPOCH;
 use clarity::types::StacksEpochId;
 use clarity::vm::ClarityVersion;
 use clarity_types::types::{PrincipalData, QualifiedContractIdentifier, StandardPrincipalData};
+use contract_name::{DeployableContractName, InvalidContractName};
 pub use interpreter::ClarityInterpreter;
 use serde::ser::{SerializeMap, Serializer};
 use serde::{Deserialize, Serialize};
@@ -277,6 +278,16 @@ impl ClarityContract {
             ClarityCodeSource::ContractOnDisk(ref path) => path.to_str().unwrap(),
             _ => panic!("source code expected to be in memory"),
         }
+    }
+
+    /// The name this contract is published under. A contract identifier
+    /// given as deployer carries its own.
+    pub fn published_name(&self) -> Result<DeployableContractName, InvalidContractName> {
+        match &self.deployer {
+            ContractDeployer::ContractIdentifier(id) => id.name.as_str(),
+            _ => &self.name,
+        }
+        .parse()
     }
 
     pub fn expect_resolved_contract_identifier(

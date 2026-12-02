@@ -717,6 +717,11 @@ impl RequirementPublishSpecification {
                 specs.contract_id
             ));
         };
+        // Published on devnet under the same name.
+        contract_id
+            .name
+            .as_str()
+            .parse::<DeployableContractName>()?;
 
         let Ok(remap_sender) = PrincipalData::parse_standard_principal(&specs.remap_sender) else {
             return Err(format!(
@@ -1688,7 +1693,7 @@ mod tests {
         );
         let emulated = EmulatedContractPublishSpecification::from_specifications(
             &EmulatedContractPublishSpecificationFile {
-                contract_name: name,
+                contract_name: name.clone(),
                 emulated_sender: sender.into(),
                 path: "contract.clar".into(),
                 clarity_version: None,
@@ -1698,7 +1703,23 @@ mod tests {
             Some("(define-public (run) (ok true))".into()),
             StacksEpochId::Epoch40,
         );
-        for error in [publish.unwrap_err(), emulated.unwrap_err()] {
+        let requirement = RequirementPublishSpecification::from_specifications(
+            &RequirementPublishSpecificationFile {
+                contract_id: format!("{sender}.{name}"),
+                remap_sender: sender.into(),
+                remap_principals: None,
+                cost: 0,
+                path: "contract.clar".into(),
+                clarity_version: None,
+            },
+            root,
+            StacksEpochId::Epoch40,
+        );
+        for error in [
+            publish.unwrap_err(),
+            emulated.unwrap_err(),
+            requirement.unwrap_err(),
+        ] {
             assert!(
                 error.contains("is 41 bytes long, the limit is 40"),
                 "{error}"

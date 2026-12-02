@@ -23,6 +23,7 @@ use clarity_repl::repl::boot::{
     remap_mainnet_boot_principals, BOOT_MAINNET_ADDRESS, BOOT_TESTNET_ADDRESS,
 };
 use clarity_repl::repl::clarity_values::{uint8_to_string, uint8_to_value, value_from_bytes_exact};
+use clarity_repl::repl::contract_name::DeployableContractName;
 use clarity_repl::repl::hooks::perf::CostField;
 use clarity_repl::repl::interpreter::{
     validate_call_args_for_epoch, BlockInclusion, FailureKind, FailureReceipt,
@@ -1291,8 +1292,7 @@ impl SDK {
             return Err(format!("Invalid sender address '{}'.", args.sender).into());
         }
 
-        QualifiedContractIdentifier::parse(&format!("{}.{}", args.sender, args.name))
-            .map_err(|error| format!("Invalid contract identifier: {error}"))?;
+        let name: DeployableContractName = args.name.parse().map_err(String::from)?;
 
         let track_costs = self.options.track_costs;
         let post_conditions = post_condition_check(
@@ -1335,7 +1335,7 @@ impl SDK {
 
             let contract = ClarityContract {
                 code_source: ClarityCodeSource::ContractInMemory(source),
-                name: args.name.clone(),
+                name: name.to_string(),
                 deployer: ContractDeployer::Address(args.sender.to_string()),
                 clarity_version,
                 epoch: Epoch::Specific(current_epoch),

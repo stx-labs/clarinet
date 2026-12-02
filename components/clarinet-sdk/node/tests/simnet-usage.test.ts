@@ -582,6 +582,14 @@ describe("simnet can get contracts info and deploy contracts", () => {
     );
   });
 
+  it("refuses a contract name that cannot be published before mining a block", () => {
+    const height = simnet.blockHeight;
+    expect(() => simnet.deployContract("a".repeat(41), "(ok true)", null, deployerAddr)).toThrow(
+      "is 41 bytes long, the limit is 40",
+    );
+    expect(simnet.blockHeight).toBe(height);
+  });
+
   it("can deploy contracts", () => {
     simnet.setEpoch(latestEpochStr);
     const source = "(define-public (add (a uint) (b uint)) (ok (+ a b)))\n";

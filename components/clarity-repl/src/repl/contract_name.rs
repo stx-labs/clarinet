@@ -1,3 +1,4 @@
+use std::fmt;
 use std::str::FromStr;
 
 use clarity_types::representations::CONTRACT_MAX_NAME_LENGTH;
@@ -12,6 +13,18 @@ use clarity_types::ContractName;
 /// transaction publishing or calling such a name can't be serialized.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DeployableContractName(ContractName);
+
+impl DeployableContractName {
+    pub fn as_str(&self) -> &str {
+        self.0.as_str()
+    }
+}
+
+impl fmt::Display for DeployableContractName {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum InvalidContractName {

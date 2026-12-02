@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use std::str::FromStr;
 
 use clarinet_defaults::DEFAULT_CLARITY_VERSION;
-use clarity_repl::repl::contract_name::DeployableContractName;
+use clarity_repl::repl::contract_name::{DeployableContractName, InvalidContractName};
 use clarity_repl::repl::{ClarityCodeSource, ClarityContract, ContractDeployer};
 use indoc::{formatdoc, indoc};
 
@@ -85,21 +85,23 @@ impl GetChangesForRmContract {
 
 pub struct GetChangesForNewContract {
     manifest_location: PathBuf,
-    contract_name: String,
+    contract_name: DeployableContractName,
     changes: Vec<Changes>,
 }
 
 impl GetChangesForNewContract {
-    pub fn new(manifest_location: PathBuf, contract_name: String) -> Self {
-        Self {
+    pub fn new(
+        manifest_location: PathBuf,
+        contract_name: String,
+    ) -> Result<Self, InvalidContractName> {
+        Ok(Self {
             manifest_location,
-            contract_name: contract_name.replace('.', "_"),
+            contract_name: contract_name.replace('.', "_").parse()?,
             changes: vec![],
-        }
+        })
     }
 
     pub fn run(&mut self, include_test: bool) -> Result<Vec<Changes>, String> {
-        self.contract_name.parse::<DeployableContractName>()?;
         self.create_template_contract()?;
         if include_test {
             self.create_template_test()?;
@@ -205,13 +207,13 @@ impl GetChangesForNewContract {
         let contract_config = ClarityContract {
             code_source: ClarityCodeSource::ContractOnDisk(contract_path),
             deployer: ContractDeployer::DefaultDeployer,
-            name: self.contract_name.clone(),
+            name: self.contract_name.to_string(),
             clarity_version: DEFAULT_CLARITY_VERSION,
             epoch: clarity_repl::repl::Epoch::Latest,
             skip_analysis: false,
         };
         let mut contracts_to_add = HashMap::new();
-        contracts_to_add.insert(self.contract_name.clone(), contract_config);
+        contracts_to_add.insert(self.contract_name.to_string(), contract_config);
 
         let change = TOMLEdition {
             comment: format!(
