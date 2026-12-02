@@ -15,6 +15,8 @@ use clarity::types::chainstate::{StacksAddress, StacksPrivateKey};
 use clarity::types::StacksEpochId;
 use clarity::util::hash::bytes_to_hex;
 use clarity::util::secp256k1::Secp256k1PublicKey;
+use clarity::vm::representations::CONTRACT_MAX_NAME_LENGTH;
+use clarity::vm::types::PrincipalData;
 use clarity_repl::utils::Environment;
 use serde::{Deserialize, Serialize};
 use toml::value::Value;
@@ -637,6 +639,24 @@ impl NetworkManifest {
                 ));
             }
 
+            // stacks-node refuses to start with a recipient it can't pay.
+            let miner_coinbase_recipient = match devnet_config.miner_coinbase_recipient.take() {
+                None => miner_stx_address.clone(),
+                Some(recipient) => match PrincipalData::parse(&recipient) {
+                    Ok(principal) if principal.has_overlong_contract_name() => {
+                        return Err(format!(
+                            "Invalid miner_coinbase_recipient \"{recipient}\": the contract name is longer than {CONTRACT_MAX_NAME_LENGTH} bytes"
+                        ));
+                    }
+                    Ok(_) => recipient,
+                    Err(_) => {
+                        return Err(format!(
+                            "Invalid miner_coinbase_recipient \"{recipient}\": not a valid address or contract identifier"
+                        ));
+                    }
+                },
+            };
+
             let stacker_mnemonic = devnet_config
                 .stacker_mnemonic
                 .take()
@@ -741,13 +761,11 @@ impl NetworkManifest {
                 stacks_explorer_port: devnet_config.stacks_explorer_port.unwrap_or(8000),
                 bitcoin_explorer_port: devnet_config.bitcoin_explorer_port.unwrap_or(8001),
                 miner_btc_address,
-                miner_stx_address: miner_stx_address.clone(),
+                miner_stx_address,
                 miner_mnemonic,
                 miner_secret_key_hex,
                 miner_derivation_path,
-                miner_coinbase_recipient: devnet_config
-                    .miner_coinbase_recipient
-                    .unwrap_or(miner_stx_address),
+                miner_coinbase_recipient,
                 miner_wallet_name,
                 pre_nakamoto_mock_signing: devnet_config
                     .pre_nakamoto_mock_signing
@@ -1170,6 +1188,37 @@ mod tests {
         );
         let custom = format!("{network}[devnet]\nminer_wallet_name = \"stacks\"\n");
         assert_eq!(parse_devnet_settings(&custom).miner_wallet_name, "stacks");
+    }
+
+    #[test]
+    fn rejects_coinbase_recipients_the_node_cannot_pay() {
+        const ADDRESS: &str = "ST1PQHQKV0RJXZFY1DGX8MNSNYVE3VGZJSRTPGZGM";
+        let settings_with = |recipient: &str| {
+            format!("[network]\nname = \"devnet\"\n[devnet]\nminer_coinbase_recipient = \"{recipient}\"\n")
+        };
+
+        for recipient in [ADDRESS.to_string(), format!("{ADDRESS}.{}", "a".repeat(40))] {
+            assert_eq!(
+                parse_devnet_settings(&settings_with(&recipient)).miner_coinbase_recipient,
+                recipient
+            );
+        }
+        let default = parse_devnet_settings("[network]\nname = \"devnet\"\n");
+        assert_eq!(default.miner_coinbase_recipient, default.miner_stx_address);
+
+        for (recipient, expected) in [
+            (
+                format!("{ADDRESS}.{}", "a".repeat(41)),
+                "longer than 40 bytes",
+            ),
+            ("not-a-principal".to_string(), "not a valid address"),
+        ] {
+            let err = try_parse_devnet_settings(&settings_with(&recipient)).unwrap_err();
+            assert!(
+                err.contains("miner_coinbase_recipient") && err.contains(expected),
+                "{err}"
+            );
+        }
     }
 
     #[test]

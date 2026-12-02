@@ -740,6 +740,7 @@ dependencies = [
  "stacks-codec",
  "stacks-common",
  "stacks-rpc-client",
+ "stacks-transactions",
  "strum",
  "tempfile",
  "test-case",

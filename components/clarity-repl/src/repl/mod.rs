@@ -1,5 +1,6 @@
 pub mod boot;
 pub mod clarity_values;
+pub mod contract_name;
 pub mod datastore;
 pub mod diagnostic;
 #[cfg(not(target_arch = "wasm32"))]

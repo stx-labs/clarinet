@@ -8,6 +8,7 @@ use clarity::vm::diagnostic::{Diagnostic, Level};
 use clarity::vm::types::PrincipalData;
 use clarity::vm::ClarityVersion;
 use clarity_repl::repl::boot::BOOT_CONTRACTS_NAMES;
+use clarity_repl::repl::contract_name::DeployableContractName;
 use clarity_repl::repl::{ClarityCodeSource, ClarityContract, ContractDeployer};
 use clarity_repl::{analysis, repl};
 #[cfg(feature = "json_schema")]
@@ -319,6 +320,10 @@ impl ProjectManifest {
         config_contracts: &mut BTreeMap<String, ClarityContract>,
         contracts_settings: &mut HashMap<PathBuf, ClarityContractMetadata>,
     ) -> Result<(), String> {
+        contract_name
+            .parse::<DeployableContractName>()
+            .map_err(|e| e.to_string())?;
+
         let code_source = match PathBuf::from_str(contract_path) {
             Ok(path) => ClarityCodeSource::ContractOnDisk(path),
             Err(e) => return Err(format!("unable to parse path {contract_path} ({e})")),
@@ -1051,6 +1056,34 @@ mod tests {
         assert_eq!(contract.for_network(&StacksNetwork::Devnet), None);
         assert_eq!(contract.for_network(&StacksNetwork::Simnet), None);
         assert!(!manifest.project.builtin_remaps);
+    }
+
+    #[test]
+    fn test_contract_names_must_be_deployable() {
+        let manifest_with = |name: &str| {
+            parse_manifest(&formatdoc! {r#"
+                [project]
+                name = "p"
+
+                [contracts."{name}"]
+                path = "contracts/c.clar"
+            "#})
+        };
+
+        let longest = "a".repeat(40);
+        assert!(manifest_with(&longest)
+            .unwrap()
+            .contracts
+            .contains_key(&longest));
+
+        for (name, expected) in [
+            ("a".repeat(41), "is 41 bytes long, the limit is 40"),
+            ("1abc".into(), "must start with a letter"),
+            ("a$b".into(), "must start with a letter"),
+        ] {
+            let error = manifest_with(&name).unwrap_err();
+            assert!(error.contains(&name) && error.contains(expected), "{error}");
+        }
     }
 
     #[test]

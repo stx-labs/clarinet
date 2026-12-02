@@ -1494,6 +1494,20 @@ impl ClarityInterpreter {
                 inclusion: BlockInclusion::Rejected,
                 receipt: None,
             })?;
+        // The node applies this to the wire format, which simnet calls skip.
+        if epoch.enforces_contract_name_length_limit()
+            && args
+                .iter()
+                .any(|arg| arg.contains_overlong_contract_name().unwrap_or(true))
+        {
+            return Err(ContractCallFailure {
+                error: ContractCallError::Uncategorized(
+                    stacks_transactions::OverlongContractName::ContractCallArgument.to_string(),
+                ),
+                inclusion: BlockInclusion::Rejected,
+                receipt: None,
+            });
+        }
         let sender: PrincipalData = self.tx_sender.clone().into();
         self.execute_transaction_payload(
             contract_id,

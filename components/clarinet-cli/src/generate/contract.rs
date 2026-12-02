@@ -3,6 +3,7 @@ use std::path::{Path, PathBuf};
 use std::str::FromStr;
 
 use clarinet_defaults::DEFAULT_CLARITY_VERSION;
+use clarity_repl::repl::contract_name::DeployableContractName;
 use clarity_repl::repl::{ClarityCodeSource, ClarityContract, ContractDeployer};
 use indoc::{formatdoc, indoc};
 
@@ -98,6 +99,9 @@ impl GetChangesForNewContract {
     }
 
     pub fn run(&mut self, include_test: bool) -> Result<Vec<Changes>, String> {
+        self.contract_name
+            .parse::<DeployableContractName>()
+            .map_err(|e| e.to_string())?;
         self.create_template_contract()?;
         if include_test {
             self.create_template_test()?;

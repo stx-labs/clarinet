@@ -35,6 +35,7 @@ bitcoin = { workspace = true }
 bitcoincore-rpc = { workspace= true }
 bitcoincore-rpc-json = { workspace= true }
 stacks-codec = { workspace = true }
+stacks-transactions = { workspace = true }
 clarinet-utils = { path = "../clarinet-utils" }
 stacks-rpc-client = { path = "../stacks-rpc-client" }
 

@@ -12,6 +12,7 @@ use clarity::vm::types::{PrincipalData, QualifiedContractIdentifier, StandardPri
 use clarity::vm::{ClarityName, ClarityVersion, ContractName, Value};
 use clarity_repl::analysis::ast_dependency_detector::DependencySet;
 use clarity_repl::analysis::LintDiagnostic;
+use clarity_repl::repl::contract_name::DeployableContractName;
 use clarity_repl::repl::{clarity_version_from_u8, clarity_version_to_u8, Session};
 use clarity_repl::utils::{remove_env_simnet, Environment};
 use serde::{Deserialize, Serialize};
@@ -614,12 +615,11 @@ impl ContractPublishSpecification {
         project_root_location: &Path,
         epoch: StacksEpochId,
     ) -> Result<ContractPublishSpecification, String> {
-        let Ok(contract_name) = ContractName::try_from(specs.contract_name.to_string()) else {
-            return Err(format!(
-                "unable to parse '{}' as a valid contract name",
-                specs.contract_name
-            ));
-        };
+        let contract_name: ContractName = specs
+            .contract_name
+            .parse::<DeployableContractName>()
+            .map_err(|e| e.to_string())?
+            .into();
 
         let Ok(expected_sender) = PrincipalData::parse_standard_principal(&specs.expected_sender)
         else {
@@ -809,12 +809,11 @@ impl EmulatedContractPublishSpecification {
         source: Option<String>,
         epoch: StacksEpochId,
     ) -> Result<EmulatedContractPublishSpecification, String> {
-        let Ok(contract_name) = ContractName::try_from(specs.contract_name.to_string()) else {
-            return Err(format!(
-                "unable to parse '{}' as a valid contract name",
-                specs.contract_name
-            ));
-        };
+        let contract_name: ContractName = specs
+            .contract_name
+            .parse::<DeployableContractName>()
+            .map_err(|e| e.to_string())?
+            .into();
 
         let Ok(emulated_sender) = PrincipalData::parse_standard_principal(&specs.emulated_sender)
         else {
@@ -1667,6 +1666,44 @@ mod tests {
                     _ => unreachable!(),
                 };
                 assert_eq!(version, expected, "{network:?} {epoch:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn plan_publish_names_must_be_deployable() {
+        let root = Path::new("/tmp");
+        let sender = "ST000000000000000000002AMW42H";
+        for (name, expected) in [
+            ("a".repeat(41), "is 41 bytes long, the limit is 40"),
+            ("1abc".into(), "must start with a letter"),
+        ] {
+            let publish = ContractPublishSpecification::from_specifications(
+                &ContractPublishSpecificationFile {
+                    contract_name: name.clone(),
+                    expected_sender: sender.into(),
+                    path: "contract.clar".into(),
+                    clarity_version: None,
+                    cost: 0,
+                    anchor_block_only: None,
+                },
+                root,
+                StacksEpochId::Epoch40,
+            );
+            let emulated = EmulatedContractPublishSpecification::from_specifications(
+                &EmulatedContractPublishSpecificationFile {
+                    contract_name: name,
+                    emulated_sender: sender.into(),
+                    path: "contract.clar".into(),
+                    clarity_version: None,
+                    remap_principals: None,
+                },
+                root,
+                Some("(define-public (run) (ok true))".into()),
+                StacksEpochId::Epoch40,
+            );
+            for error in [publish.unwrap_err(), emulated.unwrap_err()] {
+                assert!(error.contains(expected), "{error}");
             }
         }
     }

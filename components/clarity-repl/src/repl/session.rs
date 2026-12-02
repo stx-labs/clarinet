@@ -21,6 +21,7 @@ use comfy_table::Table;
 use serde::Serialize;
 use stacks_common::bounded_format;
 
+use super::contract_name::DeployableContractName;
 use super::diagnostic::output_diagnostic;
 use super::hooks::logger::LoggerHook;
 use super::hooks::perf::{CostField, PerfHook};
@@ -964,6 +965,17 @@ impl Session {
                     "Transient contract not supported in Epoch {}",
                     current_epoch
                 ),
+                spans: vec![],
+                suggestion: None,
+            };
+            return Err(ExecutionError::rejected(vec![diagnostic]));
+        }
+
+        // A publish under any other name can't be serialized, in any epoch.
+        if let Err(error) = contract.name.parse::<DeployableContractName>() {
+            let diagnostic = Diagnostic {
+                level: Level::Error,
+                message: bounded_format!("{error}"),
                 spans: vec![],
                 suggestion: None,
             };
@@ -2726,6 +2738,101 @@ mod tests {
                             .get_balance_for_account(&recipient, "STX"),
                         100
                     );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn contract_call_gates_argument_name_length_at_epoch_41() {
+        let sender = "ST1SJ3DTE5DN7X54YDH5D64R3BCB6A2AG2ZQ8YPD5";
+        let addr = principal(sender);
+        for epoch in [StacksEpochId::Epoch40, StacksEpochId::Epoch41] {
+            let mut session = Session::new_without_boot_contracts(SessionSettings {
+                epoch_id: Some(epoch),
+                ..SessionSettings::default()
+            });
+            let contract = ClarityContractBuilder::new()
+                .name("echo")
+                .deployer(sender)
+                .code_source("(define-public (echo (who (optional principal))) (ok who))".into())
+                .epoch(epoch)
+                .clarity_version(ClarityVersion::default_for_epoch(epoch))
+                .build();
+            session
+                .deploy_contract(&contract, false, None, PostConditionCheck::Unchecked)
+                .unwrap();
+
+            for name_len in [40, 41] {
+                let nonce = session.get_nonce(&addr).unwrap();
+                let who =
+                    PrincipalData::parse(&format!("{sender}.{}", "a".repeat(name_len))).unwrap();
+                // Nested, like the node's check.
+                let arg = Value::some(Value::Principal(who)).unwrap();
+                let result = session.call_contract_fn(
+                    &format!("{sender}.echo"),
+                    "echo",
+                    vec![arg],
+                    sender,
+                    false,
+                    false,
+                    CallKind::Transaction,
+                    PostConditionCheck::Unchecked,
+                );
+                if epoch == StacksEpochId::Epoch41 && name_len == 41 {
+                    let error = result.unwrap_err();
+                    assert!(!error.inclusion.is_included());
+                    assert!(error.diagnostics[0].diagnostic.message.contains(
+                        "Contract call argument contains a contract name longer than 40"
+                    ));
+                    assert_eq!(session.get_nonce(&addr).unwrap(), nonce);
+                } else {
+                    result.unwrap();
+                    assert_eq!(session.get_nonce(&addr).unwrap(), nonce + 1);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn deploy_rejects_names_that_cannot_be_published() {
+        let deployer = "ST1SJ3DTE5DN7X54YDH5D64R3BCB6A2AG2ZQ8YPD5";
+        // Unlike names carried in values, this limit predates epoch 4.1.
+        for epoch in [StacksEpochId::Epoch40, StacksEpochId::Epoch41] {
+            let mut session = Session::new_without_boot_contracts(SessionSettings {
+                epoch_id: Some(epoch),
+                ..SessionSettings::default()
+            });
+            for (name, expected) in [
+                ("a".repeat(40), None),
+                ("a".repeat(41), Some("is 41 bytes long, the limit is 40")),
+                ("1abc".into(), Some("must start with a letter")),
+            ] {
+                let contract = ClarityContractBuilder::new()
+                    .name(&name)
+                    .deployer(deployer)
+                    .epoch(epoch)
+                    .clarity_version(ClarityVersion::default_for_epoch(epoch))
+                    .build();
+                let nonce = session.get_nonce(&principal(deployer)).unwrap();
+                let result = session.deploy_contract_with_inclusion(
+                    &contract,
+                    false,
+                    None,
+                    PostConditionCheck::Unchecked,
+                    None,
+                );
+                match expected {
+                    None => {
+                        result.unwrap();
+                    }
+                    Some(expected) => {
+                        let error = result.unwrap_err();
+                        assert!(!error.inclusion.is_included());
+                        let message = &error.diagnostics[0].diagnostic.message;
+                        assert!(message.contains(expected), "{message}");
+                        assert_eq!(session.get_nonce(&principal(deployer)).unwrap(), nonce);
+                    }
                 }
             }
         }

@@ -1016,9 +1016,10 @@ pub fn main() {
                 }
             }
             Contracts::RemoveContract(cmd) => {
-                let manifest = load_manifest_or_exit(cmd.manifest_path, true);
+                // Not loaded, so a contract the manifest rejects can still be removed.
+                let manifest_location = get_manifest_location_or_exit(cmd.manifest_path);
                 let contract_name = cmd.name.clone();
-                let changes = generate::get_changes_for_rm_contract(manifest.location, cmd.name)
+                let changes = generate::get_changes_for_rm_contract(manifest_location, cmd.name)
                     .unwrap_or_else(|message| {
                         eprintln!("{}", format_err!(message));
                         std::process::exit(1);
@@ -1765,7 +1766,7 @@ pub fn load_manifest_or_exit(
     let manifest_location = get_manifest_location_or_exit(path);
     ProjectManifest::from_location(&manifest_location, allow_remote_data_fetching).unwrap_or_else(
         |message| {
-            eprintln!("{} syntax errors in Clarinet.toml", red!("error:"));
+            eprintln!("{} invalid Clarinet.toml", red!("error:"));
             eprintln!("{message}");
             process::exit(1);
         },
@@ -1777,7 +1778,7 @@ fn load_manifest_or_warn(path: Option<String>) -> Option<ProjectManifest> {
 
     ProjectManifest::from_location(&manifest_location, true)
         .inspect_err(|message| {
-            eprintln!("{} syntax errors in Clarinet.toml", red!("error:"));
+            eprintln!("{} invalid Clarinet.toml", red!("error:"));
             eprintln!("{message}");
             process::exit(1);
         })

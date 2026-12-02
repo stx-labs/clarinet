@@ -29,6 +29,7 @@ use clarity_repl::repl::boot::{
     SBTC_BOOT_CONTRACTS, SBTC_MAINNET_ADDRESS, SBTC_TOKEN_ASSET_IDENTIFIER,
     SBTC_TOKEN_MAINNET_ADDRESS,
 };
+use clarity_repl::repl::contract_name::DeployableContractName;
 use clarity_repl::repl::post_conditions::PostConditionCheck;
 use clarity_repl::repl::session::{AnnotatedExecutionResult, CallKind, ExecutionResultMap};
 use clarity_repl::repl::{
@@ -1292,9 +1293,10 @@ pub async fn generate_default_deployment_with_cache(
     };
 
     for (name, contract_config) in manifest.contracts.iter() {
-        let Ok(contract_name) = ContractName::try_from(name.to_string()) else {
-            return Err(format!("unable to use {name} as a valid contract name"));
-        };
+        let contract_name: ContractName = name
+            .parse::<DeployableContractName>()
+            .map_err(|e| e.to_string())?
+            .into();
 
         let deployer = match &contract_config.deployer {
             ContractDeployer::DefaultDeployer => default_deployer,

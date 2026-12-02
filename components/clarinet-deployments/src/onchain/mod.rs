@@ -24,6 +24,7 @@ use stacks_codec::transaction::{
 };
 use stacks_rpc_client::crypto::compute_stacks_address;
 use stacks_rpc_client::StacksRpc;
+use stacks_transactions::check_contract_names_supported_in_epoch;
 use strum::IntoEnumIterator;
 
 mod bitcoin_deployment;
@@ -164,7 +165,7 @@ fn sign_transaction_payload(
     let mut unsigned_tx_bytes = vec![];
     unsigned_tx
         .consensus_serialize(&mut unsigned_tx_bytes)
-        .expect("FATAL: invalid transaction");
+        .map_err(|e| format!("invalid transaction: {e}"))?;
 
     let mut signed_tx = unsigned_tx;
     let sighash = signed_tx.sign_begin();
@@ -812,6 +813,16 @@ fn encode_transactions(
                 TransactionSpecification::EmulatedContractPublish(_)
                 | TransactionSpecification::EmulatedContractCall(_) => unreachable!(),
             };
+
+            // The codec still writes contract names of up to 128 bytes in values.
+            if let TransactionStatus::Encoded(transaction, _) = &tracker.status {
+                check_contract_names_supported_in_epoch(
+                    &transaction.payload,
+                    &transaction.post_conditions,
+                    epoch.into(),
+                )
+                .map_err(|e| format!("{}: {e}", tracker.name))?;
+            }
 
             batch.push(tracker.clone());
             let _ = deployment_event_tx.send(DeploymentEvent::TransactionUpdate(tracker));
@@ -1488,6 +1499,80 @@ mod tests {
         assert!(error.contains("old-contract"), "{error}");
         assert!(error.contains("Clarity 6"), "{error}");
         nonce.assert();
+    }
+
+    #[test]
+    fn rejects_contract_names_the_node_would_refuse_before_broadcast() {
+        let mut server = mockito::Server::new();
+        let manifest = test_network_manifest();
+        let _info = server
+            .mock("GET", "/v2/info")
+            .with_header("content-type", "application/json")
+            .with_body(serde_json::to_string(&NodeInfo::default()).unwrap())
+            .create();
+        let _pox = server
+            .mock("GET", "/v2/pox")
+            .with_header("content-type", "application/json")
+            .with_body(pox_response(StacksEpochId::Epoch40).to_string())
+            .create();
+        let _nonce = server
+            .mock("GET", mockito::Matcher::Regex("/v2/accounts/.*".into()))
+            .with_header("content-type", "application/json")
+            .with_body(r#"{"balance":"0","nonce":0,"balance_proof":"","nonce_proof":""}"#)
+            .create();
+        let sender = PrincipalData::parse_standard_principal(TEST_DEPLOYER).unwrap();
+        let encode = |epoch: EpochSpec, transaction: TransactionSpecification| {
+            let mut deployment = deployment_with_remaps(StacksNetwork::Testnet, None);
+            deployment
+                .plan
+                .batches
+                .push(TransactionsBatchSpecification {
+                    id: 0,
+                    epoch: Some(epoch),
+                    transactions: vec![transaction],
+                });
+            let (events, _) = std::sync::mpsc::channel();
+            encode_transactions(
+                &deployment,
+                &manifest,
+                &StacksRpc::new(&server.url()),
+                "http://localhost:18443",
+                &events,
+            )
+        };
+        let transfer =
+            TransactionSpecification::StxTransfer(crate::types::StxTransferSpecification {
+                expected_sender: sender.clone(),
+                recipient: PrincipalData::parse(&format!("{TEST_DEPLOYER}.{}", "a".repeat(41)))
+                    .unwrap(),
+                mstx_amount: 1,
+                memo: [0; 34],
+                cost: 0,
+                anchor_block_only: true,
+            });
+        // Names carried in values are only limited from epoch 4.1.
+        encode(EpochSpec::Epoch4_0, transfer.clone()).unwrap();
+        let error = encode(EpochSpec::Epoch4_1, transfer).unwrap_err();
+        assert!(
+            error.contains("Token transfer recipient contains a contract name longer than 40"),
+            "{error}"
+        );
+
+        // A published name is limited in every epoch.
+        let publish = TransactionSpecification::ContractPublish(ContractPublishSpecification {
+            contract_name: ContractName::try_from("a".repeat(41)).unwrap(),
+            expected_sender: sender,
+            location: "test.clar".into(),
+            source: "(define-read-only (get-value) u1)".into(),
+            clarity_version: ClarityVersion::Clarity6,
+            cost: 0,
+            anchor_block_only: true,
+        });
+        let error = encode(EpochSpec::Epoch4_0, publish).unwrap_err();
+        assert!(
+            error.contains("unable to encode contract_publish"),
+            "{error}"
+        );
     }
 
     fn requirement_deployment(
