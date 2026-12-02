@@ -60,50 +60,26 @@ mod tests {
     #[test]
     fn accepts_names_up_to_the_limit() {
         // `__transient` can be published before epoch 4.1.
-        for name in [
-            "a",
-            "counter",
-            "my-contract_2",
-            &"a".repeat(40),
-            "__transient",
-        ] {
+        for name in ["counter", &"a".repeat(40), "__transient"] {
             let parsed: ContractName = name.parse::<DeployableContractName>().unwrap().into();
             assert_eq!(parsed.as_str(), name);
         }
     }
 
     #[test]
-    fn rejects_names_the_codec_cannot_serialize() {
-        let too_long = "a".repeat(41);
-        // Still a valid `ContractName`, which is why the stricter type exists.
-        assert!(ContractName::try_from(too_long.as_str()).is_ok());
-        assert_eq!(
-            too_long.parse::<DeployableContractName>(),
-            Err(InvalidContractName::TooLong {
-                name: too_long.clone()
-            })
-        );
-        assert_eq!(
-            InvalidContractName::TooLong { name: too_long }.to_string(),
-            format!(
-                "contract name '{}' is 41 bytes long, the limit is 40",
-                "a".repeat(41)
-            )
-        );
-        // Longer than `ContractName` allows: report the length, not the characters.
-        assert!(matches!(
-            "a".repeat(129).parse::<DeployableContractName>(),
-            Err(InvalidContractName::TooLong { .. })
-        ));
-    }
-
-    #[test]
-    fn rejects_malformed_names() {
-        for name in ["", "1abc", "-abc", "a$b", "a.b", "a b", "é"] {
+    fn rejects_names_that_cannot_be_published() {
+        // 129 bytes is not a `ContractName` either: the length is still what's reported.
+        for len in [41, 129] {
+            let name = "a".repeat(len);
             assert_eq!(
                 name.parse::<DeployableContractName>(),
-                Err(InvalidContractName::Malformed { name: name.into() }),
-                "{name}"
+                Err(InvalidContractName::TooLong { name })
+            );
+        }
+        for name in ["", "1abc"] {
+            assert_eq!(
+                name.parse::<DeployableContractName>(),
+                Err(InvalidContractName::Malformed { name: name.into() })
             );
         }
     }

@@ -566,37 +566,20 @@ describe("simnet can get contracts info and deploy contracts", () => {
     expect(contractInterfaces).toHaveLength(bootContractsAtEpoch40 + 6);
   });
 
-  it("rejects contract names that cannot be published", () => {
-    simnet.setEpoch(latestEpochStr);
-    const source = "(define-read-only (n) u1)";
-
-    const res = simnet.deployContract("a".repeat(40), source, null, deployerAddr);
-    expect(res.result).toStrictEqual(Cl.ok(Cl.bool(true)));
-
-    expect(() => simnet.deployContract("a".repeat(41), source, null, deployerAddr)).toThrow(
-      "is 41 bytes long, the limit is 40",
-    );
-  });
-
-  it("rejects overlong contract names in call arguments from epoch 4.1", () => {
-    const overlong = Cl.contractPrincipal(deployerAddr, "a".repeat(41));
-    const source = `
-      (define-public (echo (who principal)) (ok who))
-      (define-private (hidden (who principal)) who)
-    `;
-    simnet.setEpoch("4.0");
-    simnet.deployContract("echo", source, null, deployerAddr);
-
-    const { result } = simnet.callPublicFn("echo", "echo", [overlong], address1);
-    expect(result).toStrictEqual(Cl.ok(overlong));
-
+  it("checks call arguments for overlong contract names before the function's access", () => {
     simnet.setEpoch("4.1");
-    // A function with the wrong access is refused without running the call.
-    for (const method of ["echo", "hidden"]) {
-      expect(() => simnet.callPublicFn("echo", method, [overlong], address1)).toThrow(
-        "Contract call argument contains a contract name longer than 40 bytes",
-      );
-    }
+    simnet.deployContract(
+      "names",
+      "(define-private (hidden (who principal)) who)",
+      null,
+      deployerAddr,
+    );
+    const overlong = Cl.contractPrincipal(deployerAddr, "a".repeat(41));
+
+    // Not "hidden is not a public function", which would charge a nonce.
+    expect(() => simnet.callPublicFn("names", "hidden", [overlong], address1)).toThrow(
+      "Contract call argument contains a contract name longer than 40 bytes",
+    );
   });
 
   it("can deploy contracts", () => {

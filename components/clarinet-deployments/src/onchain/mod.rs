@@ -1567,21 +1567,22 @@ mod tests {
             "{error}"
         );
 
-        // A published name is limited in every epoch.
-        let publish = TransactionSpecification::ContractPublish(ContractPublishSpecification {
-            contract_name: ContractName::try_from("a".repeat(41)).unwrap(),
-            expected_sender: sender,
-            location: "test.clar".into(),
-            source: "(define-read-only (get-value) u1)".into(),
-            clarity_version: ClarityVersion::Clarity6,
-            cost: 0,
-            anchor_block_only: true,
-        });
-        let error = encode(StacksEpochId::Epoch40, publish, 1).unwrap_err();
-        assert!(
-            error.contains("unable to encode contract_publish"),
-            "{error}"
-        );
+        // A call target is limited in every epoch, and plans don't check it earlier.
+        let call =
+            TransactionSpecification::ContractCall(crate::types::ContractCallSpecification {
+                contract_id: QualifiedContractIdentifier::parse(&format!(
+                    "{TEST_DEPLOYER}.{}",
+                    "a".repeat(41)
+                ))
+                .unwrap(),
+                expected_sender: sender,
+                method: "get-value".try_into().unwrap(),
+                parameters: vec![],
+                cost: 0,
+                anchor_block_only: true,
+            });
+        let error = encode(StacksEpochId::Epoch40, call, 1).unwrap_err();
+        assert!(error.contains("unable to encode contract_call"), "{error}");
     }
 
     fn requirement_deployment(

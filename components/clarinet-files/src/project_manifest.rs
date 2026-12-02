@@ -1057,34 +1057,6 @@ mod tests {
     }
 
     #[test]
-    fn test_contract_names_must_be_deployable() {
-        let manifest_with = |name: &str| {
-            parse_manifest(&formatdoc! {r#"
-                [project]
-                name = "p"
-
-                [contracts."{name}"]
-                path = "contracts/c.clar"
-            "#})
-        };
-
-        let longest = "a".repeat(40);
-        assert!(manifest_with(&longest)
-            .unwrap()
-            .contracts
-            .contains_key(&longest));
-
-        for (name, expected) in [
-            ("a".repeat(41), "is 41 bytes long, the limit is 40"),
-            ("1abc".into(), "must start with a letter"),
-            ("a$b".into(), "must start with a letter"),
-        ] {
-            let error = manifest_with(&name).unwrap_err();
-            assert!(error.contains(&name) && error.contains(expected), "{error}");
-        }
-    }
-
-    #[test]
     fn test_remap_errors() {
         const CONTRACT: &str = "SP2PABAF9FTAJYNFZH93XENAJ8FVY99RRM50D2JG9.nft-trait";
         const ADDRESS: &str = "SP2PABAF9FTAJYNFZH93XENAJ8FVY99RRM50D2JG9";

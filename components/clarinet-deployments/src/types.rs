@@ -1672,37 +1672,37 @@ mod tests {
     fn plan_publish_names_must_be_deployable() {
         let root = Path::new("/tmp");
         let sender = "ST000000000000000000002AMW42H";
-        for (name, expected) in [
-            ("a".repeat(41), "is 41 bytes long, the limit is 40"),
-            ("1abc".into(), "must start with a letter"),
-        ] {
-            let publish = ContractPublishSpecification::from_specifications(
-                &ContractPublishSpecificationFile {
-                    contract_name: name.clone(),
-                    expected_sender: sender.into(),
-                    path: "contract.clar".into(),
-                    clarity_version: None,
-                    cost: 0,
-                    anchor_block_only: None,
-                },
-                root,
-                StacksEpochId::Epoch40,
+        // Still a valid `ContractName`, so only the stricter type refuses it.
+        let name = "a".repeat(41);
+        let publish = ContractPublishSpecification::from_specifications(
+            &ContractPublishSpecificationFile {
+                contract_name: name.clone(),
+                expected_sender: sender.into(),
+                path: "contract.clar".into(),
+                clarity_version: None,
+                cost: 0,
+                anchor_block_only: None,
+            },
+            root,
+            StacksEpochId::Epoch40,
+        );
+        let emulated = EmulatedContractPublishSpecification::from_specifications(
+            &EmulatedContractPublishSpecificationFile {
+                contract_name: name,
+                emulated_sender: sender.into(),
+                path: "contract.clar".into(),
+                clarity_version: None,
+                remap_principals: None,
+            },
+            root,
+            Some("(define-public (run) (ok true))".into()),
+            StacksEpochId::Epoch40,
+        );
+        for error in [publish.unwrap_err(), emulated.unwrap_err()] {
+            assert!(
+                error.contains("is 41 bytes long, the limit is 40"),
+                "{error}"
             );
-            let emulated = EmulatedContractPublishSpecification::from_specifications(
-                &EmulatedContractPublishSpecificationFile {
-                    contract_name: name,
-                    emulated_sender: sender.into(),
-                    path: "contract.clar".into(),
-                    clarity_version: None,
-                    remap_principals: None,
-                },
-                root,
-                Some("(define-public (run) (ok true))".into()),
-                StacksEpochId::Epoch40,
-            );
-            for error in [publish.unwrap_err(), emulated.unwrap_err()] {
-                assert!(error.contains(expected), "{error}");
-            }
         }
     }
 

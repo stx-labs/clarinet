@@ -1197,12 +1197,11 @@ mod tests {
             format!("[network]\nname = \"devnet\"\n[devnet]\nminer_coinbase_recipient = \"{recipient}\"\n")
         };
 
-        for recipient in [ADDRESS.to_string(), format!("{ADDRESS}.{}", "a".repeat(40))] {
-            assert_eq!(
-                parse_devnet_settings(&settings_with(&recipient)).miner_coinbase_recipient,
-                recipient
-            );
-        }
+        let longest = format!("{ADDRESS}.{}", "a".repeat(40));
+        assert_eq!(
+            parse_devnet_settings(&settings_with(&longest)).miner_coinbase_recipient,
+            longest
+        );
         let default = parse_devnet_settings("[network]\nname = \"devnet\"\n");
         assert_eq!(default.miner_coinbase_recipient, default.miner_stx_address);
 

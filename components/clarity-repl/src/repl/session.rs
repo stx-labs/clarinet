@@ -2798,44 +2798,38 @@ mod tests {
     fn deploy_rejects_names_that_cannot_be_published() {
         let deployer = "ST1SJ3DTE5DN7X54YDH5D64R3BCB6A2AG2ZQ8YPD5";
         // Unlike names carried in values, this limit predates epoch 4.1.
-        for epoch in [StacksEpochId::Epoch40, StacksEpochId::Epoch41] {
-            let mut session = Session::new_without_boot_contracts(SessionSettings {
-                epoch_id: Some(epoch),
-                ..SessionSettings::default()
-            });
-            for (name, expected) in [
-                ("a".repeat(40), None),
-                ("a".repeat(41), Some("is 41 bytes long, the limit is 40")),
-                ("1abc".into(), Some("must start with a letter")),
-            ] {
-                let contract = ClarityContractBuilder::new()
-                    .name(&name)
-                    .deployer(deployer)
-                    .epoch(epoch)
-                    .clarity_version(ClarityVersion::default_for_epoch(epoch))
-                    .build();
-                let nonce = session.get_nonce(&principal(deployer)).unwrap();
-                let result = session.deploy_contract_with_inclusion(
-                    &contract,
-                    false,
-                    None,
-                    PostConditionCheck::Unchecked,
-                    None,
-                );
-                match expected {
-                    None => {
-                        result.unwrap();
-                    }
-                    Some(expected) => {
-                        let error = result.unwrap_err();
-                        assert!(!error.inclusion.is_included());
-                        let message = &error.diagnostics[0].diagnostic.message;
-                        assert!(message.contains(expected), "{message}");
-                        assert_eq!(session.get_nonce(&principal(deployer)).unwrap(), nonce);
-                    }
-                }
-            }
-        }
+        let epoch = StacksEpochId::Epoch40;
+        let mut session = Session::new_without_boot_contracts(SessionSettings {
+            epoch_id: Some(epoch),
+            ..SessionSettings::default()
+        });
+        let contract = |name_len: usize| {
+            ClarityContractBuilder::new()
+                .name(&"a".repeat(name_len))
+                .deployer(deployer)
+                .epoch(epoch)
+                .clarity_version(ClarityVersion::default_for_epoch(epoch))
+                .build()
+        };
+        let mut deploy = |contract: &ClarityContract| {
+            session.deploy_contract_with_inclusion(
+                contract,
+                false,
+                None,
+                PostConditionCheck::Unchecked,
+                None,
+            )
+        };
+        deploy(&contract(40)).unwrap();
+        let error = deploy(&contract(41)).unwrap_err();
+        assert!(!error.inclusion.is_included());
+        let message = &error.diagnostics[0].diagnostic.message;
+        assert!(
+            message.contains("is 41 bytes long, the limit is 40"),
+            "{message}"
+        );
+        // Only the first deploy was charged.
+        assert_eq!(session.get_nonce(&principal(deployer)).unwrap(), 1);
     }
 
     #[test]

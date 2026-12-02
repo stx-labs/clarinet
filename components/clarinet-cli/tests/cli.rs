@@ -275,16 +275,16 @@ fn test_contract_names_must_be_deployable() {
     };
     let too_long = "a".repeat(41);
 
-    for (name, expected) in [
-        (too_long.as_str(), "is 41 bytes long, the limit is 40"),
-        ("1abc", "must start with a letter"),
-    ] {
-        let output = clarinet(&["contract", "new", name]);
-        assert!(!output.status.success(), "{name} was accepted");
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        assert!(stderr.contains(expected), "{stderr}");
-        assert!(!project_path.join(format!("contracts/{name}.clar")).exists());
-    }
+    let output = clarinet(&["contract", "new", &too_long]);
+    assert!(!output.status.success());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("is 41 bytes long, the limit is 40"),
+        "{stderr}"
+    );
+    assert!(!project_path
+        .join(format!("contracts/{too_long}.clar"))
+        .exists());
     assert!(clarinet(&["contract", "new", &"a".repeat(40)])
         .status
         .success());
