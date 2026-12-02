@@ -91,6 +91,57 @@ async fn it_can_deploy_contract() {
 }
 
 #[wasm_bindgen_test]
+async fn it_gates_transient_contract_deployments_at_epoch_41() {
+    const SENDER: &str = "ST1PQHQKV0RJXZFY1DGX8MNSNYVE3VGZJSRTPGZGM";
+    for (epoch, version) in [("4.0", 6), ("4.1", 7)] {
+        let mut sdk = init_sdk().await;
+        sdk.set_epoch(EpochString::new(epoch));
+        assert_eq!(sdk.current_epoch(), epoch);
+        let initial_sender = sdk.execute("tx-sender".into()).unwrap().result;
+        assert_eq!(sdk.get_account_nonce(SENDER).unwrap(), 0);
+
+        let deploy = |name: &str| {
+            DeployContractArgs::new(
+                name.into(),
+                "(define-read-only (get-value) u1)".into(),
+                ContractOptions::new(Some(version)),
+                SENDER.into(),
+                None,
+                None,
+            )
+        };
+        let result = sdk.deploy_contract(&deploy("__transient"));
+        if epoch == "4.1" {
+            let error = result.unwrap_err();
+            assert!(
+                error.contains("Transient contract not supported in Epoch 4.1"),
+                "{error}"
+            );
+            assert_eq!(sdk.get_account_nonce(SENDER).unwrap(), 0);
+        } else {
+            assert_tx_result(&result.unwrap(), ClarityValue::okay_true());
+            assert_eq!(sdk.get_account_nonce(SENDER).unwrap(), 1);
+        }
+        assert_eq!(
+            sdk.execute("tx-sender".into()).unwrap().result,
+            initial_sender
+        );
+
+        let before = sdk.get_account_nonce(SENDER).unwrap();
+        assert_tx_result(
+            &sdk.deploy_contract(&deploy("ordinary")).unwrap(),
+            ClarityValue::okay_true(),
+        );
+        assert_eq!(sdk.get_account_nonce(SENDER).unwrap(), before + 1);
+        assert_tx_result(
+            &sdk.execute("(+ u1 u2)".into()).unwrap(),
+            ClarityValue::UInt(3),
+        );
+        assert_eq!(sdk.get_account_nonce(SENDER).unwrap(), before + 1);
+    }
+}
+
+#[wasm_bindgen_test]
 async fn it_can_call_a_private_function() {
     let mut sdk = init_sdk().await;
     let _ = deploy_basic_contract(&mut sdk);
@@ -420,21 +471,30 @@ async fn contract_calls_reject_arguments_with_leftover_bytes() {
 }
 
 #[wasm_bindgen_test]
-async fn it_handles_contract_recipient_address() {
-    let mut sdk = init_sdk().await;
-    sdk.mint_stx("ST1PQHQKV0RJXZFY1DGX8MNSNYVE3VGZJSRTPGZGM".into(), 1000)
-        .unwrap();
-
-    let result = sdk.transfer_stx(&crate::core::TransferSTXArgs::new(
-        1000,
-        "ST1PQHQKV0RJXZFY1DGX8MNSNYVE3VGZJSRTPGZGM.basic-contract".into(), // valid: contract address
-        "ST1PQHQKV0RJXZFY1DGX8MNSNYVE3VGZJSRTPGZGM".into(),
-        None,
-        None,
-    ));
-
-    // contract addresses are valid recipients
-    assert_tx_result(&result.unwrap(), ClarityValue::okay_true());
+async fn it_gates_transfer_recipient_name_length_at_epoch_41() {
+    const SENDER: &str = "ST1PQHQKV0RJXZFY1DGX8MNSNYVE3VGZJSRTPGZGM";
+    for epoch in ["4.0", "4.1"] {
+        for name_len in [40, 41] {
+            let mut sdk = init_sdk().await;
+            sdk.set_epoch(EpochString::new(epoch));
+            sdk.mint_stx(SENDER.into(), 1000).unwrap();
+            let recipient = format!("{SENDER}.{}", "a".repeat(name_len));
+            let result = sdk.transfer_stx(&crate::core::TransferSTXArgs::new(
+                1000,
+                recipient,
+                SENDER.into(),
+                None,
+                None,
+            ));
+            if epoch == "4.1" && name_len == 41 {
+                result.unwrap_err();
+                assert_eq!(sdk.get_account_nonce(SENDER).unwrap(), 0);
+            } else {
+                assert_tx_result(&result.unwrap(), ClarityValue::okay_true());
+                assert_eq!(sdk.get_account_nonce(SENDER).unwrap(), 1);
+            }
+        }
+    }
 }
 
 #[wasm_bindgen_test]

@@ -8,12 +8,14 @@ use clarity::types::StacksEpochId;
 use clarity::vm::analysis::errors::RuntimeCheckErrorKind;
 use clarity::vm::analysis::{AnalysisDatabase, ContractAnalysis};
 use clarity::vm::ast::{build_ast, build_ast_with_diagnostics, ContractAST};
+use clarity::vm::callables::DefineType;
 use clarity::vm::clarity::{
     handle_clarity_analysis_error, handle_clarity_runtime_error, ClarityConnection, ClarityError,
     TransactionConfig, TransactionConnection,
 };
 use clarity::vm::contexts::{
-    CallStack, ContractContext, ExecutionState, GlobalContext, InvocationContext, LocalContext,
+    CallStack, CalleeFilter, ContractContext, ExecutionState, GlobalContext, InvocationContext,
+    LocalContext,
 };
 use clarity::vm::contracts::Contract;
 use clarity::vm::costs::{ExecutionCost, LimitedCostTracker};
@@ -224,7 +226,7 @@ pub(super) fn public_function_args(context: &ContractContext) -> BTreeMap<String
     context
         .functions
         .iter()
-        .filter(|(_, function)| function.is_public())
+        .filter(|(_, function)| function.define_type != DefineType::Private)
         .map(|(name, function)| {
             let args = function
                 .get_arguments()
@@ -1092,7 +1094,7 @@ impl ClarityInterpreter {
                                 &contract_id,
                                 &method,
                                 args,
-                                false,
+                                CalleeFilter::PublicOrReadOnly,
                             )?;
 
                             #[cfg(not(target_arch = "wasm32"))]
@@ -1294,6 +1296,12 @@ impl ClarityInterpreter {
         recipient: PrincipalData,
         hooks: Vec<&mut dyn EvalHook>,
     ) -> Result<ExecutionResult, ExecutionError> {
+        let epoch = self.datastore.get_current_epoch();
+        if epoch.enforces_contract_name_length_limit() && recipient.has_overlong_contract_name() {
+            return Err(ExecutionError::rejected(vec![runtime_diagnostic(
+                stacks_transactions::OverlongContractName::TokenTransferRecipient,
+            )]));
+        }
         let sender: PrincipalData = self.tx_sender.clone().into();
         if recipient == sender {
             return Err(ExecutionError::rejected(vec![runtime_diagnostic(
@@ -1310,44 +1318,37 @@ impl ClarityInterpreter {
             post_conditions: PostConditionCheck::Unchecked,
         };
         let id = QualifiedContractIdentifier::transient();
-        self.execute_transaction_payload(
-            &id,
-            self.datastore.get_current_epoch(),
-            false,
-            hooks,
-            &terms,
-            |connection, _| {
-                let (value, _, events) = match connection.run_stx_transfer(
-                    &sender,
-                    &recipient,
-                    amount.into(),
-                    &clarity_types::types::BuffData {
-                        data: EMPTY_TOKEN_TRANSFER_MEMO.to_vec(),
-                    },
-                ) {
-                    Ok(result) => result,
-                    Err(error) => {
-                        // The upstream payload frame has already rolled back.
-                        // Convert before settlement so hooks see the final response.
-                        let reason = match error {
-                            ClarityError::Interpreter(VmExecutionError::Internal(
-                                VmInternalError::InsufficientBalance,
-                            )) => {
-                                format!("insufficient unlocked balance to send {amount} uSTX")
-                            }
-                            error => error.to_string(),
-                        };
-                        return Err(ClarityError::BadTransaction(format!(
-                            "Invalid TokenTransfer: {reason}"
-                        )));
-                    }
-                };
-                Ok((
-                    EvaluationResult::Snippet(SnippetEvaluationResult { result: value }),
-                    events,
-                ))
-            },
-        )
+        self.execute_transaction_payload(&id, epoch, false, hooks, &terms, |connection, _| {
+            let (value, _, events) = match connection.run_stx_transfer(
+                &sender,
+                &recipient,
+                amount.into(),
+                &clarity_types::types::BuffData {
+                    data: EMPTY_TOKEN_TRANSFER_MEMO.to_vec(),
+                },
+            ) {
+                Ok(result) => result,
+                Err(error) => {
+                    // The upstream payload frame has already rolled back.
+                    // Convert before settlement so hooks see the final response.
+                    let reason = match error {
+                        ClarityError::Interpreter(VmExecutionError::Internal(
+                            VmInternalError::InsufficientBalance,
+                        )) => {
+                            format!("insufficient unlocked balance to send {amount} uSTX")
+                        }
+                        error => error.to_string(),
+                    };
+                    return Err(ClarityError::BadTransaction(format!(
+                        "Invalid TokenTransfer: {reason}"
+                    )));
+                }
+            };
+            Ok((
+                EvaluationResult::Snippet(SnippetEvaluationResult { result: value }),
+                events,
+            ))
+        })
         .map_err(|failure| ExecutionError {
             diagnostics: vec![LintDiagnostic::from(runtime_diagnostic(&failure.error))],
             inclusion: failure.inclusion,
@@ -1518,7 +1519,6 @@ impl ClarityInterpreter {
                                             contract_id,
                                             method,
                                             args,
-                                            false,
                                         )
                                     },
                                 )
@@ -1603,14 +1603,14 @@ impl ClarityInterpreter {
             };
 
             match allow_private {
-                true => env.execute_contract_allow_private(
+                true => env.execute_contract_allow_private(&invoke_ctx, contract_id, method, args),
+                false => env.execute_contract(
                     &invoke_ctx,
                     contract_id,
                     method,
                     args,
-                    false,
+                    CalleeFilter::PublicOrReadOnly,
                 ),
-                false => env.execute_contract(&invoke_ctx, contract_id, method, args, false),
             }
         });
 
