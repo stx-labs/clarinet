@@ -302,14 +302,18 @@ fn public_network_epoch(
         return Ok(None);
     }
 
-    // The node validates each of them against its own epoch, not the plan's.
-    let has_stacks_transactions = deployment.plan.batches.iter().any(|batch| {
-        batch
-            .transactions
-            .iter()
-            .any(|tx| !matches!(tx, TransactionSpecification::BtcTransfer(_)) && !is_emulated(tx))
+    // The node validates these against its own epoch, not the plan's.
+    let has_epoch_checks = deployment.plan.batches.iter().any(|batch| {
+        batch.transactions.iter().any(|tx| {
+            matches!(
+                tx,
+                TransactionSpecification::ContractPublish(_)
+                    | TransactionSpecification::RequirementPublish(_)
+                    | TransactionSpecification::StxTransfer(_)
+            )
+        })
     });
-    if has_stacks_transactions {
+    if has_epoch_checks {
         stacks_rpc
             .get_pox_info()
             .map(|pox| Some(pox.current_epoch))
@@ -741,7 +745,7 @@ fn encode_transactions(
                         .map_err(|e| format!("{}: {e}", tx.contract_name))?;
 
                     let transaction = encode_contract_publish(
-                        tx.contract_name.as_ref(),
+                        &tx.contract_name,
                         &source,
                         clarity_version,
                         account,
@@ -1411,7 +1415,7 @@ mod tests {
                     epoch: Some(EpochSpec::Epoch2_0),
                     transactions: vec![TransactionSpecification::ContractPublish(
                         ContractPublishSpecification {
-                            contract_name: name.as_str().parse().unwrap(),
+                            contract_name: (&name).try_into().unwrap(),
                             expected_sender: PrincipalData::parse_standard_principal(
                                 &account.stx_address,
                             )
@@ -1506,16 +1510,7 @@ mod tests {
         // The batch is planned for 4.0; the node's epoch is what counts.
         let encode = |live_epoch, transaction, nonce_reads| {
             let mut server = mockito::Server::new();
-            let _info = server
-                .mock("GET", "/v2/info")
-                .with_header("content-type", "application/json")
-                .with_body(serde_json::to_string(&NodeInfo::default()).unwrap())
-                .create();
-            let _pox = server
-                .mock("GET", "/v2/pox")
-                .with_header("content-type", "application/json")
-                .with_body(pox_response(live_epoch).to_string())
-                .create();
+            mock_node(&mut server, live_epoch);
             let nonce = server
                 .mock("GET", mockito::Matcher::Regex("/v2/accounts/.*".into()))
                 .with_header("content-type", "application/json")
@@ -1610,7 +1605,7 @@ mod tests {
         (deployment, manifest)
     }
 
-    fn mock_epoch_41_node(server: &mut mockito::Server) {
+    fn mock_node(server: &mut mockito::Server, epoch: StacksEpochId) {
         server
             .mock("GET", "/v2/info")
             .with_header("content-type", "application/json")
@@ -1619,7 +1614,7 @@ mod tests {
         server
             .mock("GET", "/v2/pox")
             .with_header("content-type", "application/json")
-            .with_body(pox_response(StacksEpochId::Epoch41).to_string())
+            .with_body(pox_response(epoch).to_string())
             .create();
     }
 
@@ -1628,7 +1623,7 @@ mod tests {
         for network in [StacksNetwork::Testnet, StacksNetwork::Devnet] {
             for (status, expected_error) in [(404, "Clarity 6"), (500, "unable to check whether")] {
                 let mut server = mockito::Server::new();
-                mock_epoch_41_node(&mut server);
+                mock_node(&mut server, StacksEpochId::Epoch41);
                 let (mut deployment, manifest) =
                     requirement_deployment(network.clone(), ClarityVersion::Clarity6);
                 deployment.plan.batches[0].transactions.insert(
@@ -1686,7 +1681,7 @@ mod tests {
                 (false, ClarityVersion::Clarity7),
             ] {
                 let mut server = mockito::Server::new();
-                mock_epoch_41_node(&mut server);
+                mock_node(&mut server, StacksEpochId::Epoch41);
                 let (mut deployment, manifest) = requirement_deployment(network.clone(), version);
                 let source = format!(
                     "(define-read-only (get-value) (contract-call? '{SBTC_MAINNET_ADDRESS}.requirement get-value))"

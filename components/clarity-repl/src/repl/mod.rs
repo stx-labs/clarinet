@@ -284,7 +284,7 @@ impl ClarityContract {
     /// given as deployer carries its own.
     pub fn published_name(&self) -> Result<DeployableContractName, InvalidContractName> {
         match &self.deployer {
-            ContractDeployer::ContractIdentifier(id) => id.name.as_str().parse(),
+            ContractDeployer::ContractIdentifier(id) => (&id.name).try_into(),
             _ => Ok(self.name.clone()),
         }
     }

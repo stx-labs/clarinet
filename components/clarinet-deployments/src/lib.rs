@@ -20,7 +20,7 @@ use clarity::util::hash::Sha256Sum;
 use clarity::vm::ast::ContractAST;
 use clarity::vm::diagnostic::Diagnostic;
 use clarity::vm::types::{PrincipalData, QualifiedContractIdentifier};
-use clarity::vm::{ClarityVersion, ContractName, EvaluationResult, ExecutionResult, Value};
+use clarity::vm::{ClarityVersion, EvaluationResult, ExecutionResult, Value};
 use clarity_repl::analysis::ast_dependency_detector::{ASTDependencyDetector, DependencySet};
 use clarity_repl::analysis::LintDiagnostic;
 use clarity_repl::repl::boot::{
@@ -964,10 +964,11 @@ pub async fn generate_default_deployment_with_cache(
             let (epoch, clarity_version) =
                 get_boot_contract_epoch_and_clarity_version(contract_name.as_str());
 
+            let name: DeployableContractName = contract_name.parse()?;
             let temp_contract = ClarityContract {
                 code_source: ClarityCodeSource::ContractInMemory(custom_source.clone()),
                 deployer: ContractDeployer::Address(default_deployer_address.to_address()),
-                name: contract_name.parse()?,
+                name: name.clone(),
                 clarity_version,
                 epoch: clarity_repl::repl::Epoch::Specific(epoch),
                 skip_analysis: false,
@@ -977,11 +978,7 @@ pub async fn generate_default_deployment_with_cache(
 
             if !ast_success {
                 contract_diags.insert(
-                    QualifiedContractIdentifier::new(
-                        default_deployer_address.clone(),
-                        ContractName::try_from(contract_name.clone())
-                            .unwrap_or_else(|_| ContractName::from_literal("unknown")),
-                    ),
+                    QualifiedContractIdentifier::new(default_deployer_address.clone(), name.into()),
                     diagnostics,
                 );
                 asts_success = false;
@@ -1060,7 +1057,7 @@ pub async fn generate_default_deployment_with_cache(
 
                     contract_epochs.insert(contract_id.clone(), epoch);
 
-                    let name: DeployableContractName = contract_id.name.as_str().parse()?;
+                    let name = DeployableContractName::try_from(&contract_id.name)?;
 
                     // Build the struct representing the requirement in the deployment
                     if matches!(network, StacksNetwork::Simnet) {
@@ -1800,7 +1797,7 @@ mod tests {
     use std::path::PathBuf;
 
     use clarity::vm::types::TupleData;
-    use clarity::vm::{ClarityName, ClarityVersion, Value};
+    use clarity::vm::{ClarityName, ClarityVersion, ContractName, Value};
     use clarity_repl::repl::clarity_values::to_raw_value;
     use clarity_repl::repl::settings::{ApiUrl, RemoteDataSettings};
     use clarity_repl::repl::SessionSettings;

@@ -16,17 +16,11 @@ use serde::{Deserialize, Deserializer};
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DeployableContractName(ContractName);
 
-impl DeployableContractName {
-    pub fn as_str(&self) -> &str {
-        self.0.as_str()
-    }
-}
-
 impl Deref for DeployableContractName {
-    type Target = str;
+    type Target = ContractName;
 
-    fn deref(&self) -> &str {
-        self.as_str()
+    fn deref(&self) -> &ContractName {
+        &self.0
     }
 }
 
@@ -78,9 +72,17 @@ impl<'de> Deserialize<'de> for DeployableContractName {
     }
 }
 
-impl AsRef<ContractName> for DeployableContractName {
-    fn as_ref(&self) -> &ContractName {
-        &self.0
+/// For a name that is already valid and only needs its length checked.
+impl TryFrom<&ContractName> for DeployableContractName {
+    type Error = InvalidContractName;
+
+    fn try_from(name: &ContractName) -> Result<Self, Self::Error> {
+        if name.as_str().len() > CONTRACT_MAX_NAME_LENGTH {
+            return Err(InvalidContractName::TooLong {
+                name: name.to_string(),
+            });
+        }
+        Ok(Self(name.clone()))
     }
 }
 

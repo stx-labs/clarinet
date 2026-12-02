@@ -657,7 +657,7 @@ fn execute_block_entry(
     use clarity::vm::analysis::contract_interface_builder::ContractInterfaceFunctionAccess;
     use clarity::vm::types::Value;
     use clarity::vm::{ClarityVersion, ExecutionResult};
-    use clarity_repl::repl::contract_name::{DeployableContractName, InvalidContractName};
+    use clarity_repl::repl::contract_name::DeployableContractName;
     use clarity_repl::repl::interpreter::{
         validate_call_args_for_epoch, BlockInclusion, FailureKind,
     };
@@ -802,13 +802,11 @@ fn execute_block_entry(
                 })
             }
             "deployContract" => {
-                let name: DeployableContractName = nonempty_field("name")?
-                    .parse()
-                    .map_err(|error: InvalidContractName| reject(error.into()))?;
+                let name = nonempty_field("name")?
+                    .parse::<DeployableContractName>()
+                    .map_err(|error| reject(error.into()))?;
                 let content = string_field("content")?;
-                let contract_id =
-                    QualifiedContractIdentifier::parse(&format!("{sender}.{name}"))
-                        .map_err(|error| reject(format!("Invalid contract identifier: {error}")))?;
+                let contract_id = QualifiedContractIdentifier::new(principal, name.clone().into());
                 let options = Option::<DeployOptions>::deserialize(&tx["options"])
                     .map_err(|e| reject(format!("Invalid deployment options: {e}")))?;
                 let clarity_version = match options.and_then(|o| o.clarity_version) {

@@ -572,10 +572,7 @@ impl ContractCallSpecification {
             ));
         };
         // A call to any other name can't be serialized.
-        contract_id
-            .name
-            .as_str()
-            .parse::<DeployableContractName>()?;
+        DeployableContractName::try_from(&contract_id.name)?;
 
         let Ok(expected_sender) = PrincipalData::parse_standard_principal(&specs.expected_sender)
         else {
@@ -720,10 +717,7 @@ impl RequirementPublishSpecification {
             ));
         };
         // Published on devnet under the same name.
-        contract_id
-            .name
-            .as_str()
-            .parse::<DeployableContractName>()?;
+        DeployableContractName::try_from(&contract_id.name)?;
 
         let Ok(remap_sender) = PrincipalData::parse_standard_principal(&specs.remap_sender) else {
             return Err(format!(
@@ -770,10 +764,7 @@ impl EmulatedContractCallSpecification {
                 specs.contract_id
             ));
         };
-        contract_id
-            .name
-            .as_str()
-            .parse::<DeployableContractName>()?;
+        DeployableContractName::try_from(&contract_id.name)?;
 
         let Ok(emulated_sender) = PrincipalData::parse_standard_principal(&specs.emulated_sender)
         else {

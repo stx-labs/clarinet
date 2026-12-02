@@ -960,7 +960,7 @@ impl Session {
         let name = contract.published_name().map_err(|error| {
             ExecutionError::rejected(vec![Diagnostic {
                 level: Level::Error,
-                message: bounded_format!("{error}"),
+                message: BoundedErrorString::from_display(&error),
                 spans: vec![],
                 suggestion: None,
             }])
@@ -1038,10 +1038,7 @@ impl Session {
     ) -> Result<QualifiedContractIdentifier, String> {
         let contract_id = Self::desugar_contract_id(default_deployer, contract)?;
         // No contract exists under any other name, and a call to one can't be serialized.
-        contract_id
-            .name
-            .as_str()
-            .parse::<DeployableContractName>()?;
+        DeployableContractName::try_from(&contract_id.name)?;
         if self.interpreter.is_mainnet() {
             return Ok(contract_id);
         }
