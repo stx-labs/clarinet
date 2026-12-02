@@ -4,7 +4,8 @@ use clarity_types::representations::CONTRACT_MAX_NAME_LENGTH;
 use clarity_types::ContractName;
 
 /// A name a contract can be published under: 1 to 40 bytes, starting with a
-/// letter, followed by letters, digits, `-` or `_`.
+/// letter, followed by letters, digits, `-` or `_`. Like `ContractName`, it
+/// also accepts `__transient`, which deploys refuse from epoch 4.1.
 ///
 /// `ContractName` alone is not enough. It accepts up to 128 bytes, the limit
 /// for contract principals carried in Clarity values before epoch 4.1, but a
@@ -58,7 +59,14 @@ mod tests {
 
     #[test]
     fn accepts_names_up_to_the_limit() {
-        for name in ["a", "counter", "my-contract_2", &"a".repeat(40)] {
+        // `__transient` can be published before epoch 4.1.
+        for name in [
+            "a",
+            "counter",
+            "my-contract_2",
+            &"a".repeat(40),
+            "__transient",
+        ] {
             let parsed: ContractName = name.parse::<DeployableContractName>().unwrap().into();
             assert_eq!(parsed.as_str(), name);
         }

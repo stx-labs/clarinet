@@ -1016,8 +1016,12 @@ pub fn main() {
                 }
             }
             Contracts::RemoveContract(cmd) => {
-                // Not loaded, so a contract the manifest rejects can still be removed.
+                // Parsed but not validated, so a contract the manifest rejects can
+                // still be removed.
                 let manifest_location = get_manifest_location_or_exit(cmd.manifest_path);
+                if load_manifest(&manifest_location).is_none() {
+                    std::process::exit(1);
+                }
                 let contract_name = cmd.name.clone();
                 let changes = generate::get_changes_for_rm_contract(manifest_location, cmd.name)
                     .unwrap_or_else(|message| {

@@ -302,6 +302,21 @@ fn runtime_diagnostic(message: impl std::fmt::Display) -> Diagnostic {
     }
 }
 
+/// Reject contract-call arguments this epoch does not support.
+///
+/// The node applies this to the wire format, which simnet calls skip. Every
+/// path that can charge a call without running it has to apply it too.
+pub fn validate_call_args_for_epoch(args: &[Value], epoch: StacksEpochId) -> Result<(), String> {
+    if epoch.enforces_contract_name_length_limit()
+        && args
+            .iter()
+            .any(|arg| arg.contains_overlong_contract_name().unwrap_or(true))
+    {
+        return Err(stacks_transactions::OverlongContractName::ContractCallArgument.to_string());
+    }
+    Ok(())
+}
+
 /// A failed contract call and its block-inclusion disposition.
 #[derive(Debug, Clone)]
 pub struct ContractCallFailure {
@@ -1495,16 +1510,7 @@ impl ClarityInterpreter {
             .post_conditions
             .validate_for_epoch(epoch)
             .map_err(rejected)?;
-        // The node applies this to the wire format, which simnet calls skip.
-        if epoch.enforces_contract_name_length_limit()
-            && args
-                .iter()
-                .any(|arg| arg.contains_overlong_contract_name().unwrap_or(true))
-        {
-            return Err(rejected(
-                stacks_transactions::OverlongContractName::ContractCallArgument.to_string(),
-            ));
-        }
+        validate_call_args_for_epoch(&args, epoch).map_err(rejected)?;
         let sender: PrincipalData = self.tx_sender.clone().into();
         self.execute_transaction_payload(
             contract_id,

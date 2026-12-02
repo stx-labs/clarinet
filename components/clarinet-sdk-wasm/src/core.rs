@@ -24,7 +24,9 @@ use clarity_repl::repl::boot::{
 };
 use clarity_repl::repl::clarity_values::{uint8_to_string, uint8_to_value, value_from_bytes_exact};
 use clarity_repl::repl::hooks::perf::CostField;
-use clarity_repl::repl::interpreter::{BlockInclusion, FailureKind, FailureReceipt};
+use clarity_repl::repl::interpreter::{
+    validate_call_args_for_epoch, BlockInclusion, FailureKind, FailureReceipt,
+};
 use clarity_repl::repl::post_conditions::{
     parse_post_condition_mode, PostConditionCheck, DEFAULT_POST_CONDITION_MODE,
 };
@@ -1194,7 +1196,7 @@ impl SDK {
                 &args.sender,
             )?
             .validate_for_epoch(epoch)?;
-            decode_call_args(&args.args)?;
+            validate_call_args_for_epoch(&decode_call_args(&args.args)?, epoch)?;
             self.charge_preflight_rejection(args)?;
             return Err(TransactionError {
                 message,

@@ -580,7 +580,10 @@ describe("simnet can get contracts info and deploy contracts", () => {
 
   it("rejects overlong contract names in call arguments from epoch 4.1", () => {
     const overlong = Cl.contractPrincipal(deployerAddr, "a".repeat(41));
-    const source = "(define-public (echo (who principal)) (ok who))";
+    const source = `
+      (define-public (echo (who principal)) (ok who))
+      (define-private (hidden (who principal)) who)
+    `;
     simnet.setEpoch("4.0");
     simnet.deployContract("echo", source, null, deployerAddr);
 
@@ -588,9 +591,12 @@ describe("simnet can get contracts info and deploy contracts", () => {
     expect(result).toStrictEqual(Cl.ok(overlong));
 
     simnet.setEpoch("4.1");
-    expect(() => simnet.callPublicFn("echo", "echo", [overlong], address1)).toThrow(
-      "Contract call argument contains a contract name longer than 40 bytes",
-    );
+    // A function with the wrong access is refused without running the call.
+    for (const method of ["echo", "hidden"]) {
+      expect(() => simnet.callPublicFn("echo", method, [overlong], address1)).toThrow(
+        "Contract call argument contains a contract name longer than 40 bytes",
+      );
+    }
   });
 
   it("can deploy contracts", () => {

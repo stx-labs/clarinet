@@ -306,6 +306,15 @@ fn test_contract_names_must_be_deployable() {
         .status
         .success());
     assert!(clarinet(&["check"]).status.success());
+
+    // A manifest that doesn't parse stops it before any file is deleted.
+    let kept = "a".repeat(40);
+    append_to_manifest(&project_path, "[contracts\n");
+    let output = clarinet(&["contract", "rm", &kept, "--force"]);
+    assert!(!output.status.success());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("Failed to parse manifest file"), "{stderr}");
+    assert!(project_path.join(format!("contracts/{kept}.clar")).exists());
 }
 
 #[test]

@@ -302,16 +302,14 @@ fn public_network_epoch(
         return Ok(None);
     }
 
-    let has_publishes = deployment.plan.batches.iter().any(|batch| {
-        batch.transactions.iter().any(|tx| {
-            matches!(
-                tx,
-                TransactionSpecification::ContractPublish(_)
-                    | TransactionSpecification::RequirementPublish(_)
-            )
-        })
+    // The node validates each of them against its own epoch, not the plan's.
+    let has_stacks_transactions = deployment.plan.batches.iter().any(|batch| {
+        batch
+            .transactions
+            .iter()
+            .any(|tx| !matches!(tx, TransactionSpecification::BtcTransfer(_)) && !is_emulated(tx))
     });
-    if has_publishes {
+    if has_stacks_transactions {
         stacks_rpc
             .get_pox_info()
             .map(|pox| Some(pox.current_epoch))
@@ -525,7 +523,7 @@ fn encode_transactions(
         None => public_network_epoch(deployment, stacks_rpc)?,
     };
 
-    // Preflight all publishes before reading nonces, signing, or sending BTC.
+    // Preflight publishes and transfers before reading nonces, signing, or sending BTC.
     let mut published_requirements = VecDeque::new();
     for batch in &deployment.plan.batches {
         if let (Some(config), Some(epoch)) = (devnet, batch.epoch) {
@@ -554,6 +552,16 @@ fn encode_transactions(
                             .map_err(|e| format!("requirement {}: {e}", tx.contract_id))?;
                     }
                     published_requirements.push_back(published);
+                }
+                // The codec still writes contract names of up to 128 bytes in values.
+                TransactionSpecification::StxTransfer(tx) => {
+                    let payload = TransactionPayload::TokenTransfer(
+                        tx.recipient.clone(),
+                        tx.mstx_amount,
+                        TokenTransferMemo(tx.memo),
+                    );
+                    check_contract_names_supported_in_epoch(&payload, &[], epoch)
+                        .map_err(|e| format!("STX transfer to {}: {e}", tx.recipient))?;
                 }
                 _ => {}
             }
@@ -695,6 +703,13 @@ fn encode_transactions(
                             tx.contract_id, tx.method, e
                         )
                     })?;
+                    // Arguments are only known once evaluated, so not preflighted.
+                    check_contract_names_supported_in_epoch(
+                        &transaction.payload,
+                        &transaction.post_conditions,
+                        epoch.into(),
+                    )
+                    .map_err(|e| format!("contract_call {}::{}: {e}", tx.contract_id, tx.method))?;
 
                     let name = format!(
                         "Call ({} {} {})",
@@ -813,16 +828,6 @@ fn encode_transactions(
                 TransactionSpecification::EmulatedContractPublish(_)
                 | TransactionSpecification::EmulatedContractCall(_) => unreachable!(),
             };
-
-            // The codec still writes contract names of up to 128 bytes in values.
-            if let TransactionStatus::Encoded(transaction, _) = &tracker.status {
-                check_contract_names_supported_in_epoch(
-                    &transaction.payload,
-                    &transaction.post_conditions,
-                    epoch.into(),
-                )
-                .map_err(|e| format!("{}: {e}", tracker.name))?;
-            }
 
             batch.push(tracker.clone());
             let _ = deployment_event_tx.send(DeploymentEvent::TransactionUpdate(tracker));
@@ -1503,42 +1508,46 @@ mod tests {
 
     #[test]
     fn rejects_contract_names_the_node_would_refuse_before_broadcast() {
-        let mut server = mockito::Server::new();
         let manifest = test_network_manifest();
-        let _info = server
-            .mock("GET", "/v2/info")
-            .with_header("content-type", "application/json")
-            .with_body(serde_json::to_string(&NodeInfo::default()).unwrap())
-            .create();
-        let _pox = server
-            .mock("GET", "/v2/pox")
-            .with_header("content-type", "application/json")
-            .with_body(pox_response(StacksEpochId::Epoch40).to_string())
-            .create();
-        let _nonce = server
-            .mock("GET", mockito::Matcher::Regex("/v2/accounts/.*".into()))
-            .with_header("content-type", "application/json")
-            .with_body(r#"{"balance":"0","nonce":0,"balance_proof":"","nonce_proof":""}"#)
-            .create();
         let sender = PrincipalData::parse_standard_principal(TEST_DEPLOYER).unwrap();
-        let encode = |epoch: EpochSpec, transaction: TransactionSpecification| {
+        // The batch is planned for 4.0; the node's epoch is what counts.
+        let encode = |live_epoch, transaction, nonce_reads| {
+            let mut server = mockito::Server::new();
+            let _info = server
+                .mock("GET", "/v2/info")
+                .with_header("content-type", "application/json")
+                .with_body(serde_json::to_string(&NodeInfo::default()).unwrap())
+                .create();
+            let _pox = server
+                .mock("GET", "/v2/pox")
+                .with_header("content-type", "application/json")
+                .with_body(pox_response(live_epoch).to_string())
+                .create();
+            let nonce = server
+                .mock("GET", mockito::Matcher::Regex("/v2/accounts/.*".into()))
+                .with_header("content-type", "application/json")
+                .with_body(r#"{"balance":"0","nonce":0,"balance_proof":"","nonce_proof":""}"#)
+                .expect(nonce_reads)
+                .create();
             let mut deployment = deployment_with_remaps(StacksNetwork::Testnet, None);
             deployment
                 .plan
                 .batches
                 .push(TransactionsBatchSpecification {
                     id: 0,
-                    epoch: Some(epoch),
+                    epoch: Some(EpochSpec::Epoch4_0),
                     transactions: vec![transaction],
                 });
             let (events, _) = std::sync::mpsc::channel();
-            encode_transactions(
+            let result = encode_transactions(
                 &deployment,
                 &manifest,
                 &StacksRpc::new(&server.url()),
                 "http://localhost:18443",
                 &events,
-            )
+            );
+            nonce.assert();
+            result.map(|_| ())
         };
         let transfer =
             TransactionSpecification::StxTransfer(crate::types::StxTransferSpecification {
@@ -1551,8 +1560,8 @@ mod tests {
                 anchor_block_only: true,
             });
         // Names carried in values are only limited from epoch 4.1.
-        encode(EpochSpec::Epoch4_0, transfer.clone()).unwrap();
-        let error = encode(EpochSpec::Epoch4_1, transfer).unwrap_err();
+        encode(StacksEpochId::Epoch40, transfer.clone(), 1).unwrap();
+        let error = encode(StacksEpochId::Epoch41, transfer, 0).unwrap_err();
         assert!(
             error.contains("Token transfer recipient contains a contract name longer than 40"),
             "{error}"
@@ -1568,7 +1577,7 @@ mod tests {
             cost: 0,
             anchor_block_only: true,
         });
-        let error = encode(EpochSpec::Epoch4_0, publish).unwrap_err();
+        let error = encode(StacksEpochId::Epoch40, publish, 1).unwrap_err();
         assert!(
             error.contains("unable to encode contract_publish"),
             "{error}"
