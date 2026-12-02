@@ -703,13 +703,6 @@ fn encode_transactions(
                             tx.contract_id, tx.method, e
                         )
                     })?;
-                    // Arguments are only known once evaluated, so not preflighted.
-                    check_contract_names_supported_in_epoch(
-                        &transaction.payload,
-                        &transaction.post_conditions,
-                        epoch.into(),
-                    )
-                    .map_err(|e| format!("contract_call {}::{}: {e}", tx.contract_id, tx.method))?;
 
                     let name = format!(
                         "Call ({} {} {})",
@@ -1567,7 +1560,7 @@ mod tests {
             "{error}"
         );
 
-        // A call target is limited in every epoch, and plans don't check it earlier.
+        // Built here, past the plan loader that refuses such a target: encoding fails, not panics.
         let call =
             TransactionSpecification::ContractCall(crate::types::ContractCallSpecification {
                 contract_id: QualifiedContractIdentifier::parse(&format!(

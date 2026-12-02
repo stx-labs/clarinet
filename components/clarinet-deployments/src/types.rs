@@ -571,6 +571,11 @@ impl ContractCallSpecification {
                 specs.contract_id
             ));
         };
+        // A call to any other name can't be serialized.
+        contract_id
+            .name
+            .as_str()
+            .parse::<DeployableContractName>()?;
 
         let Ok(expected_sender) = PrincipalData::parse_standard_principal(&specs.expected_sender)
         else {
@@ -765,6 +770,10 @@ impl EmulatedContractCallSpecification {
                 specs.contract_id
             ));
         };
+        contract_id
+            .name
+            .as_str()
+            .parse::<DeployableContractName>()?;
 
         let Ok(emulated_sender) = PrincipalData::parse_standard_principal(&specs.emulated_sender)
         else {
@@ -1668,7 +1677,7 @@ mod tests {
     }
 
     #[test]
-    fn plan_publish_names_must_be_deployable() {
+    fn plan_contract_names_must_be_deployable() {
         let root = Path::new("/tmp");
         let sender = "ST000000000000000000002AMW42H";
         // Still a valid `ContractName`, so only the stricter type refuses it.
@@ -1709,10 +1718,28 @@ mod tests {
             root,
             StacksEpochId::Epoch40,
         );
+        let call = ContractCallSpecification::from_specifications(&ContractCallSpecificationFile {
+            contract_id: format!("{sender}.{name}"),
+            expected_sender: sender.into(),
+            method: "run".into(),
+            parameters: vec![],
+            cost: 0,
+            anchor_block_only: None,
+        });
+        let emulated_call = EmulatedContractCallSpecification::from_specifications(
+            &EmulatedContractCallSpecificationFile {
+                contract_id: format!("{sender}.{name}"),
+                emulated_sender: sender.into(),
+                method: "run".into(),
+                parameters: vec![],
+            },
+        );
         for error in [
             publish.unwrap_err(),
             emulated.unwrap_err(),
             requirement.unwrap_err(),
+            call.unwrap_err(),
+            emulated_call.unwrap_err(),
         ] {
             assert!(
                 error.contains("is 41 bytes long, the limit is 40"),

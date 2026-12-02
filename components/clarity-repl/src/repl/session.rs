@@ -1037,6 +1037,11 @@ impl Session {
         contract: &str,
     ) -> Result<QualifiedContractIdentifier, String> {
         let contract_id = Self::desugar_contract_id(default_deployer, contract)?;
+        // No contract exists under any other name, and a call to one can't be serialized.
+        contract_id
+            .name
+            .as_str()
+            .parse::<DeployableContractName>()?;
         if self.interpreter.is_mainnet() {
             return Ok(contract_id);
         }
@@ -2740,6 +2745,40 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn contract_call_rejects_a_target_that_cannot_be_published() {
+        let sender = "ST1SJ3DTE5DN7X54YDH5D64R3BCB6A2AG2ZQ8YPD5";
+        // Unlike names carried in values, this limit predates epoch 4.1.
+        let mut session = Session::new_without_boot_contracts(SessionSettings {
+            epoch_id: Some(StacksEpochId::Epoch40),
+            ..SessionSettings::default()
+        });
+        let mut call = |name_len: usize| {
+            session
+                .call_contract_fn(
+                    &format!("{sender}.{}", "a".repeat(name_len)),
+                    "run",
+                    vec![],
+                    sender,
+                    false,
+                    false,
+                    CallKind::Transaction,
+                    PostConditionCheck::Unchecked,
+                )
+                .unwrap_err()
+        };
+        // A call to a missing contract is mined and fails.
+        assert!(call(40).inclusion.is_included());
+        let error = call(41);
+        assert!(!error.inclusion.is_included());
+        let message = &error.diagnostics[0].diagnostic.message;
+        assert!(
+            message.contains("is 41 bytes long, the limit is 40"),
+            "{message}"
+        );
+        assert_eq!(session.get_nonce(&principal(sender)).unwrap(), 1);
     }
 
     #[test]
