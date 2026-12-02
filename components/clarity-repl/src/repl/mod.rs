@@ -1,9 +1,10 @@
 pub mod boot;
 pub mod clarity_values;
+pub mod contract_name;
 pub mod datastore;
 pub mod diagnostic;
 #[cfg(not(target_arch = "wasm32"))]
-mod docs;
+pub mod docs;
 pub mod hooks;
 pub mod interpreter;
 pub mod mempool;
@@ -24,6 +25,7 @@ use clarinet_defaults::DEFAULT_EPOCH;
 use clarity::types::StacksEpochId;
 use clarity::vm::ClarityVersion;
 use clarity_types::types::{PrincipalData, QualifiedContractIdentifier, StandardPrincipalData};
+use contract_name::{DeployableContractName, InvalidContractName};
 pub use interpreter::ClarityInterpreter;
 use serde::ser::{SerializeMap, Serializer};
 use serde::{Deserialize, Serialize};
@@ -62,6 +64,17 @@ pub fn clarity_version_from_u32(value: u32) -> Option<ClarityVersion> {
     u8::try_from(value).ok().and_then(clarity_version_from_u8)
 }
 
+/// Whether a new contract can be published at `version` in `epoch`. Epochs that
+/// reject versioned deploys accept only the epoch default.
+pub fn is_deployable_clarity_version(version: ClarityVersion, epoch: StacksEpochId) -> bool {
+    let epoch_default = ClarityVersion::default_for_epoch(epoch);
+    if epoch.rejects_versioned_smart_contracts() {
+        version == epoch_default
+    } else {
+        version <= epoch_default
+    }
+}
+
 /// Parse a human-readable epoch string (e.g. "3.4") into a StacksEpochId.
 /// Accepts aliases "2" for "2.0" and "3" for "3.0".
 pub fn epoch_from_str(s: &str) -> Option<StacksEpochId> {
@@ -79,6 +92,7 @@ pub fn epoch_from_str(s: &str) -> Option<StacksEpochId> {
         "3.3" => Some(StacksEpochId::Epoch33),
         "3.4" => Some(StacksEpochId::Epoch34),
         "4" | "4.0" => Some(StacksEpochId::Epoch40),
+        "4.1" => Some(StacksEpochId::Epoch41),
         _ => None,
     }
 }
@@ -139,12 +153,11 @@ impl<'de> serde::Deserialize<'de> for Epoch {
             where
                 E: serde::de::Error,
             {
-                if value == "latest" {
-                    Ok(Epoch::Latest)
-                } else {
-                    Err(serde::de::Error::custom(format!(
-                        "unknown epoch value: {value}"
-                    )))
+                match value {
+                    "latest" => Ok(Epoch::Latest),
+                    _ => epoch_from_str(value).map(Epoch::Specific).ok_or_else(|| {
+                        serde::de::Error::custom(format!("unknown epoch value: {value}"))
+                    }),
                 }
             }
 
@@ -168,6 +181,7 @@ impl<'de> serde::Deserialize<'de> for Epoch {
                     3.3 => StacksEpochId::Epoch33,
                     3.4 => StacksEpochId::Epoch34,
                     4.0 => StacksEpochId::Epoch40,
+                    4.1 => StacksEpochId::Epoch41,
                     _ => {
                         return Err(serde::de::Error::custom(format!(
                             "unknown epoch value: {value}"
@@ -203,7 +217,7 @@ impl Display for Epoch {
 #[derive(Deserialize, Debug, Clone)]
 pub struct ClarityContract {
     pub code_source: ClarityCodeSource,
-    pub name: String,
+    pub name: DeployableContractName,
     pub deployer: ContractDeployer,
     pub clarity_version: ClarityVersion,
     pub epoch: Epoch,
@@ -266,6 +280,15 @@ impl ClarityContract {
         }
     }
 
+    /// The name this contract is published under. A contract identifier
+    /// given as deployer carries its own.
+    pub fn published_name(&self) -> Result<DeployableContractName, InvalidContractName> {
+        match &self.deployer {
+            ContractDeployer::ContractIdentifier(id) => (&id.name).try_into(),
+            _ => Ok(self.name.clone()),
+        }
+    }
+
     pub fn expect_resolved_contract_identifier(
         &self,
         default_deployer: Option<&StandardPrincipalData>,
@@ -283,12 +306,7 @@ impl ClarityContract {
                 .clone(),
             _ => panic!("deployer expected to be resolved"),
         };
-        let contract_name = self
-            .name
-            .clone()
-            .try_into()
-            .expect("unable to parse contract name");
-        QualifiedContractIdentifier::new(deployer, contract_name)
+        QualifiedContractIdentifier::new(deployer, self.name.clone().into())
     }
 }
 

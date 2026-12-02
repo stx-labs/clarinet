@@ -21,16 +21,10 @@ pub struct GetChangesForNewProject {
     project_name: String,
     use_current_dir: bool,
     changes: Vec<Changes>,
-    telemetry_enabled: bool,
 }
 
 impl GetChangesForNewProject {
-    pub fn new(
-        project_path: String,
-        project_name: String,
-        use_current_dir: bool,
-        telemetry_enabled: bool,
-    ) -> Self {
+    pub fn new(project_path: String, project_name: String, use_current_dir: bool) -> Self {
         let project_path = if use_current_dir {
             project_path
         } else {
@@ -42,7 +36,6 @@ impl GetChangesForNewProject {
             project_name,
             use_current_dir,
             changes: vec![],
-            telemetry_enabled,
         }
     }
 
@@ -175,7 +168,6 @@ impl GetChangesForNewProject {
             name = "{name}"
             description = ""
             authors = []
-            telemetry = {tel}
             cache_dir = "./.cache"
 
             # [contracts.counter]
@@ -183,7 +175,6 @@ impl GetChangesForNewProject {
             # epoch = "latest"
         "#,
             name = self.project_name,
-            tel = self.telemetry_enabled
         );
         let name = "Clarinet.toml".into();
         self.changes
@@ -379,6 +370,7 @@ impl GetChangesForNewProject {
             # epoch_3_3 = {DEFAULT_EPOCH_3_3}
             # epoch_3_4 = {DEFAULT_EPOCH_3_4}
             # epoch_4_0 = {DEFAULT_EPOCH_4_0}
+            # epoch_4_1 = 164 # opt in to epoch 4.1 (Clarity 7 for new contracts)
 
             # Send some stacking orders
             [[devnet.pox_stacking_orders]]
@@ -435,7 +427,7 @@ impl GetChangesForNewProject {
               "license": "ISC",
               "devDependencies": {{
                 "@stacks/clarinet-sdk": "^4.0.0",
-                "@stacks/transactions": "^7.6.0",
+                "@stacks/transactions": "^7.8.0",
                 "@types/node": "^24.4.0",
                 "chokidar-cli": "^3.0.0",
                 "vitest": "^5.0.5",
@@ -574,7 +566,7 @@ mod tests {
     }
 
     fn generated_devnet_toml() -> String {
-        GetChangesForNewProject::new("/tmp".into(), "drift-guard".into(), false, false)
+        GetChangesForNewProject::new("/tmp".into(), "drift-guard".into(), false)
             .run()
             .expect("project generation failed")
             .into_iter()

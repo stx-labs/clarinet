@@ -125,7 +125,24 @@ impl PostConditionCheck {
         };
 
         stacks_transactions::check_post_conditions_supported_in_epoch(conditions, mode, epoch)
-            .map_err(|reason| format!("Invalid Stacks transaction: {reason}"))
+            .map_err(|reason| format!("Invalid Stacks transaction: {reason}"))?;
+
+        let has_overlong_contract_name = |condition: &TransactionPostCondition| {
+            matches!(
+                condition,
+                TransactionPostCondition::Nonfungible(_, _, value, _)
+                    if value.contains_overlong_contract_name().unwrap_or(true)
+            )
+        };
+        if epoch.enforces_contract_name_length_limit()
+            && conditions.iter().any(has_overlong_contract_name)
+        {
+            return Err(format!(
+                "Invalid Stacks transaction: {}",
+                stacks_transactions::OverlongContractName::NonfungiblePostCondition
+            ));
+        }
+        Ok(())
     }
 
     /// A VM abort callback that applies this check. A check that cannot run
@@ -442,6 +459,41 @@ mod tests {
             .validate_for_epoch(StacksEpochId::Epoch33)
             .is_err_and(|e| e.contains("Originator post-condition mode is not supported")));
         assert_eq!(check.validate_for_epoch(StacksEpochId::Epoch34), Ok(()));
+    }
+
+    #[test]
+    fn nft_values_gate_contract_name_length_at_epoch_41() {
+        use clarity_types::types::Value;
+        use stacks_codec::transaction::NonfungibleConditionCode;
+
+        let PrincipalData::Standard(sender) = principal(SENDER) else {
+            unreachable!("BUG: not a standard principal")
+        };
+        let check_for = |name_len: usize| {
+            let token = principal(&format!("{SENDER}.{}", "a".repeat(name_len)));
+            checked(vec![TransactionPostCondition::Nonfungible(
+                PostConditionPrincipal::Origin,
+                AssetInfo {
+                    contract_address: sender.clone().into(),
+                    contract_name: "nft".try_into().unwrap(),
+                    asset_name: "token".try_into().unwrap(),
+                },
+                Value::Principal(token),
+                NonfungibleConditionCode::Sent,
+            )])
+        };
+
+        assert_eq!(
+            check_for(40).validate_for_epoch(StacksEpochId::Epoch41),
+            Ok(())
+        );
+        assert_eq!(
+            check_for(41).validate_for_epoch(StacksEpochId::Epoch40),
+            Ok(())
+        );
+        assert!(check_for(41)
+            .validate_for_epoch(StacksEpochId::Epoch41)
+            .is_err_and(|e| e.contains("NFT post-condition asset value contains a contract name")));
     }
 
     #[test]

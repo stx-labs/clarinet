@@ -39,23 +39,25 @@ pub fn mock_node(network_id: u32) -> (ServerGuard, ApiUrl) {
         ))
         .create();
 
-    // `Session::new` resolves the block at `initial_height`; `fetch_block`
+    // `Session::new` resolves the block at `initial_height`; `fetch_block_at_height`
     // unwraps, so it has to be served.
     let block = serde_json::json!({
         "height": MOCK_TIP_HEIGHT,
-        "burn_block_height": 882262,
         "tenure_height": 184037,
-        "block_time": 1735934294,
-        "burn_block_time": 1735451504,
+        "time": 1735934294,
         "hash": "0xaff3b535a135348ed00023ec1bdc3da9005253a9ce80a4906ade03ea6685d342",
-        "index_block_hash": "0x201cf66636e693d95998b40ddd0cbe038432806046eed11866052f15a9fa8fc5",
-        "burn_block_hash": "0x57f3e2bd4519e4263353bf6b7614a9cee7f2d36fe61409852d42e41afe5e6cad",
+        "index_hash": "0x201cf66636e693d95998b40ddd0cbe038432806046eed11866052f15a9fa8fc5",
+        "bitcoin_block": {
+            "height": 882262,
+            "time": 1735451504,
+            "hash": "0x57f3e2bd4519e4263353bf6b7614a9cee7f2d36fe61409852d42e41afe5e6cad",
+        },
     })
     .to_string();
     server
         .mock(
             "GET",
-            mockito::Matcher::Regex(r"^/extended/v2/blocks/.*$".to_string()),
+            mockito::Matcher::Regex(r"^/extended/v3/blocks/.*$".to_string()),
         )
         .with_status(200)
         .with_header("content-type", "application/json")

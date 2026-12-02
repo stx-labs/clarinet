@@ -14,14 +14,8 @@ pub fn get_changes_for_new_project(
     project_path: String,
     project_name: String,
     use_current_dir: bool,
-    telemetry_enabled: bool,
 ) -> Result<Vec<Changes>, String> {
-    let mut command = GetChangesForNewProject::new(
-        project_path,
-        project_name,
-        use_current_dir,
-        telemetry_enabled,
-    );
+    let mut command = GetChangesForNewProject::new(project_path, project_name, use_current_dir);
     command.run()
 }
 
@@ -30,7 +24,7 @@ pub fn get_changes_for_new_contract(
     contract_name: String,
     include_test: bool,
 ) -> Result<Vec<Changes>, String> {
-    let mut command = GetChangesForNewContract::new(manifest_location, contract_name);
+    let mut command = GetChangesForNewContract::new(manifest_location, contract_name)?;
     command.run(include_test)
 }
 

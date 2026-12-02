@@ -62,7 +62,6 @@ impl Project {
             name = "remap-test"
             authors = []
             description = ""
-            telemetry = false
             {project_toml}
 
             {contracts}
@@ -128,14 +127,14 @@ async fn mock_contract_sources_at(contracts: &[(&str, &str)], block_height: u32)
         server
             .mock(
                 "GET",
-                format!("/extended/v1/contract/{contract_id}").as_str(),
+                format!("/extended/v3/smart-contracts/{contract_id}?include=source_code").as_str(),
             )
             .with_status(200)
             .with_header("content-type", "application/json")
             .with_body(
                 serde_json::json!({
                     "source_code": source,
-                    "block_height": block_height,
+                    "block": { "height": block_height },
                     "clarity_version": 3
                 })
                 .to_string(),

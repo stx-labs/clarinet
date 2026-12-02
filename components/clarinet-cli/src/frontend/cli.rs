@@ -37,6 +37,7 @@ use clarity_repl::analysis::linter::{LintGroup, LintName};
 use clarity_repl::analysis::LintDiagnostic;
 use clarity_repl::frontend::Terminal;
 use clarity_repl::repl::diagnostic::output_diagnostic;
+use clarity_repl::repl::docs::{self, ClarityVersions};
 use clarity_repl::repl::settings::{ApiUrl, RemoteDataSettings};
 use clarity_repl::repl::{
     clarity_version_to_u8, ClarityCodeSource, ClarityContract, ContractDeployer, Epoch,
@@ -48,8 +49,6 @@ use stacks_network::{self, DevnetOrchestrator};
 use strum::{EnumMessage, VariantArray};
 use toml_edit::DocumentMut;
 
-#[cfg(feature = "telemetry")]
-use super::telemetry::{telemetry_report_event, DeveloperUsageDigest, DeveloperUsageEvent};
 use super::update_check;
 use crate::deployments::types::DeploymentSynthesis;
 use crate::deployments::{
@@ -108,6 +107,9 @@ enum Command {
     /// Load contracts in a REPL for an interactive session
     #[clap(name = "console", aliases = &["poke"], bin_name = "console")]
     Console(Console),
+    /// Display Clarity documentation for native functions and keywords
+    #[clap(name = "docs", bin_name = "docs")]
+    Docs(Docs),
     /// Run syntax checking, type checking, and lints on contracts
     #[clap(name = "check", bin_name = "check")]
     Check(Check),
@@ -313,8 +315,8 @@ struct EncryptDeployment {
 struct GenerateProject {
     /// Project's name
     pub name: String,
-    /// Do not provide developer usage telemetry for this project
-    #[clap(long = "disable-telemetry")]
+    /// Deprecated: telemetry was removed, this flag does nothing
+    #[clap(long = "disable-telemetry", hide = true)]
     pub disable_telemetry: bool,
 }
 
@@ -498,6 +500,24 @@ struct ApplyDeployment {
 }
 
 #[derive(Parser, PartialEq, Clone, Debug)]
+#[clap(
+    after_help = "Examples:\n  clarinet docs\n  clarinet docs -c 3\n  clarinet docs --clarity-version all\n  clarinet docs 'as-contract?' with-stx"
+)]
+struct Docs {
+    /// Functions or keywords to describe; lists them all when omitted
+    #[clap(value_name = "NAME")]
+    pub names: Vec<String>,
+    /// Clarity version to list: a number (`3`), a name (`clarity3`) or `all` [default: the version new contracts use]
+    #[clap(
+        long = "clarity-version",
+        short = 'c',
+        value_name = "VERSION",
+        conflicts_with = "names"
+    )]
+    pub clarity_version: Option<ClarityVersions>,
+}
+
+#[derive(Parser, PartialEq, Clone, Debug)]
 struct Console {
     /// Evaluate an expression and exit (repeatable)
     #[clap(
@@ -617,32 +637,7 @@ struct Completions {
 }
 
 pub fn main() {
-    let opts: Opts = match Opts::try_parse() {
-        Ok(opts) => opts,
-        Err(e) => {
-            if e.kind() == clap::error::ErrorKind::UnknownArgument {
-                let manifest = load_manifest_or_exit(None, false);
-                if manifest.project.telemetry {
-                    #[cfg(feature = "telemetry")]
-                    telemetry_report_event(DeveloperUsageEvent::UnknownCommand(
-                        DeveloperUsageDigest::new(
-                            &manifest.project.name,
-                            &manifest.project.authors,
-                        ),
-                        e.to_string(),
-                    ));
-                }
-            }
-
-            // handle --version, --help, etc
-            // see how to safely print clap errors here:
-            // https://github.com/clap-rs/clap/blob/21b671f689bc0b8d790dc8c42902c22822bf6f82/clap_builder/src/error/mod.rs#L233
-            let _ = e.print();
-            let _ = std::io::stdout().lock().flush();
-            let _ = std::io::stderr().lock().flush();
-            std::process::exit(e.exit_code());
-        }
-    };
+    let opts = Opts::parse();
 
     let clarinetrc = ClarinetRC::from_rc_file();
 
@@ -708,59 +703,10 @@ pub fn main() {
                 format!("{current_path}/{relative_dir}")
             };
 
-            let telemetry_enabled = if cfg!(feature = "telemetry") {
-                if project_opts.disable_telemetry {
-                    false
-                } else {
-                    match clarinetrc.enable_telemetry {
-                        Some(enable) => enable,
-                        _ => {
-                            println!("{}", yellow!("Send usage data to Stacks Labs."));
-                            println!("{}", yellow!("Help Stacks Labs improve its products and services by automatically sending diagnostics and usage data."));
-                            println!("{}", yellow!("Only high level usage information, and no information identifying you or your project are collected."));
-                            println!("{}",
-                                yellow!("Enable or disable clarinet telemetry globally with this command:")
-                            );
-                            if let Some(settings_path) = ClarinetRC::get_settings_file_path() {
-                                println!(
-                                    "{}",
-                                    blue!(
-                                        "  $ mkdir -p ~/.clarinet; echo \"enable_telemetry = true\" >> {}",
-                                        settings_path.display()
-                                    )
-                                );
-                            }
-                            // TODO(lgalabru): once we have a privacy policy available, add a link
-                            // println!("{}", yellow!("Visit http://hiro.so/clarinet-privacy for details."));
-                            println!("{}", yellow!("Enable [Y/n]?"));
-                            let mut buffer = String::new();
-                            std::io::stdin().read_line(&mut buffer).unwrap();
-                            !buffer.starts_with('n')
-                        }
-                    }
-                }
-            } else {
-                false
-            };
-            if telemetry_enabled {
-                println!(
-                    "{}",
-                    yellow!("Telemetry enabled. Thanks for helping to improve clarinet!")
-                );
-            } else {
-                println!(
-                    "{}",
-                    yellow!(
-                        "Telemetry disabled. Clarinet will not collect any data on this project."
-                    )
-                );
-            }
-
             let changes = match generate::get_changes_for_new_project(
                 project_path,
                 project_id,
                 use_current_dir,
-                telemetry_enabled,
             ) {
                 Ok(changes) => changes,
                 Err(message) => {
@@ -774,13 +720,6 @@ pub fn main() {
             }
             if clarinetrc.enable_hints.unwrap_or(true) {
                 display_contract_new_hint(Some(project_opts.name.as_str()));
-            }
-            if telemetry_enabled {
-                #[cfg(feature = "telemetry")]
-                telemetry_report_event(DeveloperUsageEvent::NewProject(DeveloperUsageDigest::new(
-                    &project_opts.name,
-                    &[],
-                )));
             }
         }
         Command::Deployments(subcommand) => match subcommand {
@@ -796,6 +735,7 @@ pub fn main() {
             }
             Deployments::GenerateDeployment(cmd) => {
                 let manifest = load_manifest_or_exit(cmd.manifest_path, true);
+                display_manifest_diagnostics(&manifest);
 
                 let network = if cmd.devnet {
                     StacksNetwork::Devnet
@@ -892,6 +832,7 @@ pub fn main() {
             }
             Deployments::ApplyDeployment(cmd) => {
                 let manifest = load_manifest_or_exit(cmd.manifest_path, true);
+                display_manifest_diagnostics(&manifest);
 
                 let network = if cmd.devnet {
                     Some(StacksNetwork::Devnet)
@@ -971,29 +912,15 @@ pub fn main() {
 
                 let (command_tx, command_rx) = std::sync::mpsc::channel();
                 let (event_tx, event_rx) = std::sync::mpsc::channel();
-                let manifest_moved = manifest.clone();
-
-                if manifest.project.telemetry {
-                    #[cfg(feature = "telemetry")]
-                    telemetry_report_event(DeveloperUsageEvent::ProtocolPublished(
-                        DeveloperUsageDigest::new(
-                            &manifest.project.name,
-                            &manifest.project.authors,
-                        ),
-                        network.clone(),
-                    ));
-                }
 
                 let transaction_trackers = if cmd.no_dashboard {
                     vec![]
                 } else {
                     get_initial_transactions_trackers(&deployment)
                 };
-                let network_moved = network.clone();
-                let manifest = manifest_moved;
                 let res = NetworkManifest::from_project_root(
                     &manifest.root_dir,
-                    &network_moved.get_networks(),
+                    &network.get_networks(),
                     manifest.use_mainnet_wallets(),
                     Some(&manifest.project.cache_location),
                 );
@@ -1089,9 +1016,14 @@ pub fn main() {
                 }
             }
             Contracts::RemoveContract(cmd) => {
-                let manifest = load_manifest_or_exit(cmd.manifest_path, true);
+                // Parsed but not validated, so a contract the manifest rejects can
+                // still be removed.
+                let manifest_location = get_manifest_location_or_exit(cmd.manifest_path);
+                if load_manifest(&manifest_location).is_none() {
+                    std::process::exit(1);
+                }
                 let contract_name = cmd.name.clone();
-                let changes = generate::get_changes_for_rm_contract(manifest.location, cmd.name)
+                let changes = generate::get_changes_for_rm_contract(manifest_location, cmd.name)
                     .unwrap_or_else(|message| {
                         eprintln!("{}", format_err!(message));
                         std::process::exit(1);
@@ -1157,17 +1089,16 @@ pub fn main() {
                 }
             }
         },
+        Command::Docs(cmd) => display_docs(cmd),
         Command::Console(cmd) => {
             let interactive = cmd.eval.is_empty();
             let mut expressions = cmd.eval.iter();
             // Loop to handle `::reload` command
             loop {
-                let manifest = load_manifest_or_warn(cmd.manifest_path.clone());
-
-                let mut terminal = match manifest {
-                    Some(ref manifest) => {
+                let mut terminal = match load_manifest_or_warn(cmd.manifest_path.clone()) {
+                    Some(manifest) => {
                         let ((deployment, _, artifacts), _) = load_deployment_and_artifacts_or_exit(
-                            manifest,
+                            &manifest,
                             &cmd.deployment_plan_path,
                             if !interactive
                                 && !cmd.use_on_disk_deployment_plan
@@ -1239,38 +1170,6 @@ pub fn main() {
                     })
                 };
 
-                // Report telemetry
-                if let Some(manifest) = manifest {
-                    if manifest.project.telemetry {
-                        #[cfg(feature = "telemetry")]
-                        telemetry_report_event(DeveloperUsageEvent::PokeExecuted(
-                            DeveloperUsageDigest::new(
-                                &manifest.project.name,
-                                &manifest.project.authors,
-                            ),
-                        ));
-
-                        #[cfg(feature = "telemetry")]
-                        {
-                            let mut debug_count = 0;
-                            for command in terminal.executed {
-                                if command.starts_with("::debug") {
-                                    debug_count += 1;
-                                }
-                            }
-                            if debug_count > 0 {
-                                telemetry_report_event(DeveloperUsageEvent::DebugStarted(
-                                    DeveloperUsageDigest::new(
-                                        &manifest.project.name,
-                                        &manifest.project.authors,
-                                    ),
-                                    debug_count,
-                                ));
-                            }
-                        }
-                    }
-                }
-
                 if !reload {
                     break;
                 }
@@ -1282,35 +1181,44 @@ pub fn main() {
         }
         Command::Check(cmd) if cmd.show_lints => {
             let settings = load_manifest_or_warn(cmd.manifest_path)
-                .map(|m| m.repl_settings.analysis)
+                .map(|manifest| {
+                    display_manifest_diagnostics(&manifest);
+                    manifest.repl_settings.analysis
+                })
                 .unwrap_or_else(analysis::Settings::with_default_lints);
             print_available_lints(&settings);
         }
         Command::Check(cmd) if cmd.file.is_some() => {
             let file = cmd.file.unwrap();
             // An explicit manifest must load. A manifest found by search is optional.
-            let analysis = match cmd.manifest_path {
-                Some(path) => {
-                    load_manifest_or_exit(Some(path), false)
-                        .repl_settings
-                        .analysis
-                }
-                None => get_manifest_location(None)
-                    .and_then(|location| {
-                        ProjectManifest::from_location(&location, false)
-                            .inspect_err(|message| {
-                                eprintln!(
-                                    "{} unable to load {}, using default lints",
-                                    yellow!("warning:"),
-                                    location.display()
-                                );
-                                eprintln!("{message}");
-                            })
-                            .ok()
-                    })
-                    .map(|manifest| manifest.repl_settings.analysis)
-                    .unwrap_or_else(analysis::Settings::with_default_lints),
+            let manifest = match cmd.manifest_path {
+                Some(path) => Some(load_manifest_or_exit(Some(path), false)),
+                None => get_manifest_location(None).and_then(|location| {
+                    ProjectManifest::from_location(&location, false)
+                        .inspect_err(|message| {
+                            eprintln!(
+                                "{} unable to load {}, using default lints",
+                                yellow!("warning:"),
+                                location.display()
+                            );
+                            eprintln!("{message}");
+                        })
+                        .ok()
+                }),
             };
+            if cmd.output_format == OutputFormat::Standard {
+                if let Some(manifest) = &manifest {
+                    display_manifest_diagnostics(manifest);
+                }
+            }
+            let (analysis, manifest_diagnostics) = manifest
+                .map(|manifest| {
+                    (
+                        manifest.repl_settings.analysis,
+                        Some((manifest.location, manifest.diagnostics)),
+                    )
+                })
+                .unwrap_or_else(|| (analysis::Settings::with_default_lints(), None));
             let settings = repl::SessionSettings {
                 repl_settings: repl::Settings {
                     analysis,
@@ -1328,7 +1236,7 @@ pub fn main() {
             let contract = ClarityContract {
                 code_source: ClarityCodeSource::ContractInMemory(code_source),
                 deployer: ContractDeployer::Transient,
-                name: "transient".to_string(),
+                name: "transient".parse().expect("a deployable contract name"),
                 clarity_version: ClarityVersion::default_for_epoch(epoch),
                 epoch: clarity_repl::repl::Epoch::Specific(epoch),
                 skip_analysis: false,
@@ -1365,9 +1273,18 @@ pub fn main() {
                     let mut all_diags: Vec<LintDiagnostic> =
                         diagnostics.into_iter().map(LintDiagnostic::from).collect();
                     all_diags.extend(lint_diagnostics);
+                    let mut diagnostics = HashMap::from([(file, all_diags)]);
+                    if let Some((location, manifest_diagnostics)) = manifest_diagnostics {
+                        if !manifest_diagnostics.is_empty() {
+                            diagnostics
+                                .entry(location.to_string_lossy().into_owned())
+                                .or_default()
+                                .extend(manifest_diagnostics.into_iter().map(LintDiagnostic::from));
+                        }
+                    }
                     let output = JsonCheckOutput {
                         success,
-                        diagnostics: HashMap::from([(file, all_diags)]),
+                        diagnostics,
                         environment: Environment::Simnet.to_string(),
                     };
                     let json = if cmd.output_format == OutputFormat::JsonPretty {
@@ -1421,6 +1338,12 @@ pub fn main() {
         }
         Command::Check(cmd) => {
             let manifest = load_manifest_or_exit(cmd.manifest_path, false);
+            let mut manifest_diagnostics = if cmd.output_format == OutputFormat::Standard {
+                display_manifest_diagnostics(&manifest);
+                &[]
+            } else {
+                manifest.diagnostics.as_slice()
+            };
             let mut exit_codes = Vec::new();
             let mut global_found_env_simnet = false;
             for environment in CHECK_ENVIRONMENTS {
@@ -1453,6 +1376,17 @@ pub fn main() {
                             if let Some(lds) = artifacts.lint_diags.remove(&contract_id) {
                                 entry.extend(lds);
                             }
+                        }
+                        if !manifest_diagnostics.is_empty() {
+                            diagnostics
+                                .entry(manifest.location.to_string_lossy().into_owned())
+                                .or_default()
+                                .extend(
+                                    std::mem::take(&mut manifest_diagnostics)
+                                        .iter()
+                                        .cloned()
+                                        .map(LintDiagnostic::from),
+                                );
                         }
                         let environment = environment.to_string();
                         let output = JsonCheckOutput {
@@ -1518,12 +1452,6 @@ pub fn main() {
                 }
             }
 
-            if manifest.project.telemetry {
-                #[cfg(feature = "telemetry")]
-                telemetry_report_event(DeveloperUsageEvent::CheckExecuted(
-                    DeveloperUsageDigest::new(&manifest.project.name, &manifest.project.authors),
-                ));
-            }
             // Returns first non-zero exit code, if any
             let exit_code = exit_codes.iter().cloned().find(|c| *c != 0).unwrap_or(0);
             std::process::exit(exit_code);
@@ -1651,6 +1579,60 @@ pub fn main() {
     update_check::print_update_message(update_handle);
 }
 
+fn display_docs(
+    Docs {
+        names,
+        clarity_version,
+    }: Docs,
+) {
+    if names.is_empty() {
+        let versions = clarity_version.unwrap_or_default();
+        let functions: Vec<_> = docs::functions_index(versions).collect();
+        let keywords: Vec<_> = docs::keywords_index(versions).collect();
+        print_stdout(&format!(
+            "Functions and keywords in {versions} (`--clarity-version <version|all>` to list another version)\n\n## Functions\n{}\n\n## Keywords\n{}",
+            functions.join("\n"),
+            keywords.join("\n")
+        ));
+        return;
+    }
+
+    let mut entries = vec![];
+    let mut missing = vec![];
+    for name in &names {
+        match docs::describe(name) {
+            Some(doc) => entries.push(doc),
+            None => missing.push(name),
+        }
+    }
+    if !entries.is_empty() {
+        print_stdout(&entries.join("\n\n"));
+    }
+    if !missing.is_empty() {
+        for name in missing {
+            eprintln!(
+                "{}",
+                format_err!(format!("no documentation found for '{name}'"))
+            );
+        }
+        std::process::exit(1);
+    }
+}
+
+/// Unlike `println!`, doesn't panic when the reader closes the pipe (`clarinet docs | head`).
+fn print_stdout(text: &str) {
+    use std::io::Write;
+    if let Err(err) = writeln!(std::io::stdout().lock(), "{text}") {
+        if err.kind() != std::io::ErrorKind::BrokenPipe {
+            eprintln!(
+                "{}",
+                format_err!(format!("failed to write to stdout: {err}"))
+            );
+            std::process::exit(1);
+        }
+    }
+}
+
 fn print_available_lints(settings: &analysis::Settings) {
     use colored::Colorize;
 
@@ -1772,6 +1754,15 @@ fn get_manifest_location_or_warn(path: Option<String>) -> Option<PathBuf> {
     }
 }
 
+fn display_manifest_diagnostics(manifest: &ProjectManifest) {
+    let name = manifest.location.to_string_lossy();
+    for diagnostic in &manifest.diagnostics {
+        for line in output_diagnostic(&LintDiagnostic::from(diagnostic.clone()), &name, &[]) {
+            eprintln!("{line}");
+        }
+    }
+}
+
 pub fn load_manifest_or_exit(
     path: Option<String>,
     allow_remote_data_fetching: bool,
@@ -1779,7 +1770,7 @@ pub fn load_manifest_or_exit(
     let manifest_location = get_manifest_location_or_exit(path);
     ProjectManifest::from_location(&manifest_location, allow_remote_data_fetching).unwrap_or_else(
         |message| {
-            eprintln!("{} syntax errors in Clarinet.toml", red!("error:"));
+            eprintln!("{} invalid Clarinet.toml", red!("error:"));
             eprintln!("{message}");
             process::exit(1);
         },
@@ -1791,7 +1782,7 @@ fn load_manifest_or_warn(path: Option<String>) -> Option<ProjectManifest> {
 
     ProjectManifest::from_location(&manifest_location, true)
         .inspect_err(|message| {
-            eprintln!("{} syntax errors in Clarinet.toml", red!("error:"));
+            eprintln!("{} invalid Clarinet.toml", red!("error:"));
             eprintln!("{message}");
             process::exit(1);
         })
@@ -2459,6 +2450,7 @@ fn display_deploy_hint() {
 
 fn devnet_start(cmd: DevnetStart, clarinetrc: ClarinetRC) {
     let manifest = load_manifest_or_exit(cmd.manifest_path, false);
+    display_manifest_diagnostics(&manifest);
     let project_root = &manifest.root_dir;
     println!("Computing deployment plan");
     let result = match cmd.deployment_plan_path {
@@ -2516,16 +2508,6 @@ fn devnet_start(cmd: DevnetStart, clarinetrc: ClarinetRC) {
             process::exit(1);
         }
     };
-
-    if orchestrator.manifest.project.telemetry {
-        #[cfg(feature = "telemetry")]
-        telemetry_report_event(DeveloperUsageEvent::DevnetExecuted(
-            DeveloperUsageDigest::new(
-                &orchestrator.manifest.project.name,
-                &orchestrator.manifest.project.authors,
-            ),
-        ));
-    }
 
     let differ = DevnetDiffConfig::new();
     let compatible = differ.is_compatible(orchestrator.devnet_config());
@@ -2585,6 +2567,11 @@ mod tests {
     }
 
     #[test]
+    fn new_still_accepts_disable_telemetry_flag() {
+        Opts::try_parse_from(["clarinet", "new", "my-project", "--disable-telemetry"]).unwrap();
+    }
+
+    #[test]
     fn test_sanitize_project_name() {
         let sanitized = sanitize_project_name("hello_world");
         assert_eq!(sanitized, "hello_world");
@@ -2619,7 +2606,7 @@ mod tests {
                     "contracts/{}.clar",
                     name
                 ))),
-                name: name.to_string(),
+                name: name.parse().unwrap(),
                 deployer: ContractDeployer::DefaultDeployer,
                 clarity_version: ClarityVersion::Clarity2,
                 epoch: Epoch::Latest,
@@ -2799,7 +2786,6 @@ mod tests {
                 name = "test-project"
                 description = "A test project"
                 authors = ["Test Author"]
-                telemetry = false
 
                 # This comment should survive
 
@@ -2838,8 +2824,8 @@ mod tests {
                 "Project name should be preserved"
             );
             assert!(
-                has_toml_value(&output, "project.telemetry", "false"),
-                "Telemetry setting should be preserved"
+                has_toml_value(&output, "project.description", "A test project"),
+                "Project description should be preserved"
             );
 
             // Verify contract is still there
@@ -2992,7 +2978,6 @@ mod tests {
                 name = 'simple-nft'
                 description = ''
                 authors = []
-                telemetry = false
                 cache_dir = './.cache'
 
                 [[project.requirements]]
@@ -3055,7 +3040,6 @@ mod tests {
                 name = "counter"
                 authors = []
                 description = ""
-                telemetry = false
 
                 [contracts.counter]
                 path = "contracts/counter.clar"
@@ -3119,7 +3103,7 @@ mod tests {
                 code_source: ClarityCodeSource::ContractOnDisk(PathBuf::from(
                     "contracts/special.clar",
                 )),
-                name: "special".to_string(),
+                name: "special".parse().unwrap(),
                 deployer: ContractDeployer::LabeledDeployer("wallet_1".to_string()),
                 clarity_version: ClarityVersion::Clarity3,
                 epoch: Epoch::Specific(StacksEpochId::Epoch25),
@@ -3212,7 +3196,6 @@ mod tests {
                 [project]
                 name = "lint-ordering-test"
                 authors = []
-                telemetry = false
 
                 [contracts.existing-contract]
                 path = "contracts/existing.clar"
@@ -3346,7 +3329,7 @@ mod tests {
         let contract = ClarityContract {
             code_source: ClarityCodeSource::ContractInMemory(snippet.to_string()),
             deployer: ContractDeployer::Transient,
-            name: "transient".to_string(),
+            name: "transient".parse().unwrap(),
             clarity_version: ClarityVersion::default_for_epoch(epoch),
             epoch: clarity_repl::repl::Epoch::Specific(epoch),
             skip_analysis: false,
