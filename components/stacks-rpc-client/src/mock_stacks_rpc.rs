@@ -82,12 +82,33 @@ impl MockStacksRpc {
         )
     }
 
-    pub fn get_burn_block_mock(&mut self, burn_block_height: u64) -> Mock {
-        self.client.mock("GET", format!("/extended/v2/burn-blocks/{burn_block_height}").as_str())
-            .with_status(200)
-            .with_header("content-type", "application/json")
-            .with_body(format!(r#"{{"burn_block_time":1234567890,"burn_block_hash":"0x1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef","burn_block_height":{burn_block_height}}}"#))
-            .create()
+    pub fn get_sortition_mock(&mut self, burn_height: u32) -> Mock {
+        let body = json!([{
+            "burn_block_hash": "0x1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef",
+            "burn_block_height": burn_height,
+        }]);
+        self.json_mock(
+            &format!("/v3/sortitions/burn_height/{burn_height}"),
+            200,
+            &body.to_string(),
+        )
+    }
+
+    /// What a node answers when it has no snapshot at `burn_height`.
+    pub fn sortition_not_found_mock(&mut self, burn_height: u32) -> Mock {
+        self.json_mock(
+            &format!("/v3/sortitions/burn_height/{burn_height}"),
+            404,
+            "Could not find snapshot",
+        )
+    }
+
+    pub fn empty_sortition_list_mock(&mut self, burn_height: u32) -> Mock {
+        self.json_mock(
+            &format!("/v3/sortitions/burn_height/{burn_height}"),
+            200,
+            "[]",
+        )
     }
 
     /// Matches only a body carrying `amount` as a serialized Clarity uint.

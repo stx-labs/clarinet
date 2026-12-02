@@ -20,19 +20,21 @@ fn mock_remote_node(network_id: u32, height: u32) -> mockito::ServerGuard {
         ))
         .create();
     server
-        .mock("GET", format!("/extended/v2/blocks/{height}").as_str())
+        .mock("GET", format!("/extended/v3/blocks/{height}").as_str())
         .with_status(200)
         .with_header("content-type", "application/json")
         .with_body(
             serde_json::json!({
                 "height": height,
-                "burn_block_height": 100,
                 "tenure_height": 1,
-                "block_time": 1,
-                "burn_block_time": 1,
+                "time": 1,
                 "hash": format!("0x{}", "11".repeat(32)),
-                "index_block_hash": format!("0x{}", "22".repeat(32)),
-                "burn_block_hash": format!("0x{}", "33".repeat(32)),
+                "index_hash": format!("0x{}", "22".repeat(32)),
+                "bitcoin_block": {
+                    "height": 100,
+                    "time": 1,
+                    "hash": format!("0x{}", "33".repeat(32)),
+                },
             })
             .to_string(),
         )

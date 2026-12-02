@@ -75,7 +75,7 @@ pub async fn retrieve_contract(
     let api_base_url = api_base_url.unwrap_or_else(|| default_api_base_url(is_mainnet));
     let contract = fetch_contract(api_base_url, &contract_deployer, &contract_name).await?;
 
-    let epoch = epoch_for_height(is_mainnet, contract.block_height);
+    let epoch = epoch_for_height(is_mainnet, contract.block.height);
     let clarity_version = match contract.clarity_version {
         Some(v) => {
             clarity_version_from_u8(v).ok_or_else(|| format!("Unsupported clarity_version: {v}"))?
@@ -125,12 +125,20 @@ pub async fn retrieve_contract(
     ))
 }
 
-#[allow(dead_code)]
-#[derive(Deserialize, Debug, Default, Clone)]
+#[derive(Deserialize, Debug)]
 struct Contract {
     source_code: String,
-    block_height: u32,
+    block: ContractBlock,
     clarity_version: Option<u8>,
+}
+
+#[derive(Deserialize, Debug)]
+struct ContractBlock {
+    height: u32,
+}
+
+fn contract_url(api_base_url: &str, deployer: &str, name: &str) -> String {
+    format!("{api_base_url}/extended/v3/smart-contracts/{deployer}.{name}?include=source_code")
 }
 
 fn default_api_base_url(is_mainnet: bool) -> &'static str {
@@ -150,7 +158,8 @@ async fn fetch_contract(
         .await?
         .ok_or_else(|| {
             format!(
-                "Unable to retrieve contract {api_base_url}/extended/v1/contract/{deployer}.{name}: {}",
+                "Unable to retrieve contract {}: {}",
+                contract_url(api_base_url, deployer, name),
                 reqwest::StatusCode::NOT_FOUND
             )
         })
@@ -189,7 +198,7 @@ async fn fetch_contract_if_published(
     deployer: &str,
     name: &str,
 ) -> Result<Option<Contract>, String> {
-    let url = format!("{api_base_url}/extended/v1/contract/{deployer}.{name}");
+    let url = contract_url(api_base_url, deployer, name);
     let response = client
         .get(&url)
         .send()
@@ -221,21 +230,24 @@ mod tests {
     const TEST_CONTRACT_NAME: &str = "test-contract";
     const TEST_SOURCE: &str = "(define-public (hello) (ok u1))";
 
+    fn contract_path() -> String {
+        format!(
+            "/extended/v3/smart-contracts/{TEST_DEPLOYER}.{TEST_CONTRACT_NAME}?include=source_code"
+        )
+    }
+
     #[tokio::test]
     async fn test_fetch_contract_from_mock_server() {
         let mut server = Server::new_async().await;
 
         let mock = server
-            .mock(
-                "GET",
-                format!("/extended/v1/contract/{TEST_DEPLOYER}.{TEST_CONTRACT_NAME}").as_str(),
-            )
+            .mock("GET", contract_path().as_str())
             .with_status(200)
             .with_header("content-type", "application/json")
             .with_body(
                 serde_json::json!({
                     "source_code": TEST_SOURCE,
-                    "block_height": 175232,
+                    "block": { "height": 175232 },
                     "clarity_version": 3
                 })
                 .to_string(),
@@ -248,7 +260,7 @@ mod tests {
             .unwrap();
 
         assert_eq!(contract.source_code, TEST_SOURCE);
-        assert_eq!(contract.block_height, 175232);
+        assert_eq!(contract.block.height, 175232);
         assert_eq!(contract.clarity_version, Some(3));
         mock.assert_async().await;
     }
@@ -258,10 +270,7 @@ mod tests {
         let mut server = Server::new_async().await;
 
         let mock = server
-            .mock(
-                "GET",
-                format!("/extended/v1/contract/{TEST_DEPLOYER}.{TEST_CONTRACT_NAME}").as_str(),
-            )
+            .mock("GET", contract_path().as_str())
             .with_status(404)
             .create_async()
             .await;
@@ -277,16 +286,13 @@ mod tests {
         let mut server = Server::new_async().await;
 
         let mock = server
-            .mock(
-                "GET",
-                format!("/extended/v1/contract/{TEST_DEPLOYER}.{TEST_CONTRACT_NAME}").as_str(),
-            )
+            .mock("GET", contract_path().as_str())
             .with_status(200)
             .with_header("content-type", "application/json")
             .with_body(
                 serde_json::json!({
                     "source_code": TEST_SOURCE,
-                    "block_height": 175232,
+                    "block": { "height": 175232 },
                     "clarity_version": 3
                 })
                 .to_string(),

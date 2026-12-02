@@ -11,6 +11,8 @@ use serde::Deserialize;
 use serde::Serialize;
 use serde_json::json;
 use stacks_codec::transaction::{StacksTransaction, TransactionPayload};
+use stacks_common::types::chainstate::BurnchainHeaderHash;
+use stacks_common::util::serde_serializers::prefix_hex;
 
 #[derive(Clone, Debug)]
 pub enum RpcError {
@@ -126,10 +128,9 @@ pub struct FeeEstimation {
 }
 
 #[derive(Deserialize, Debug, Clone)]
-pub struct BurnBlock {
-    pub burn_block_time: u64,
-    pub burn_block_hash: String,
-    pub burn_block_height: u32,
+pub struct Sortition {
+    #[serde(with = "prefix_hex")]
+    pub burn_block_hash: BurnchainHeaderHash,
 }
 
 impl StacksRpc {
@@ -277,8 +278,15 @@ impl StacksRpc {
         }
     }
 
-    pub fn get_burn_block(&self, height: u32) -> Result<BurnBlock, RpcError> {
-        self.get_json(format!("{}/extended/v2/burn-blocks/{height}", self.url))
+    pub fn get_sortition(&self, burn_height: u32) -> Result<Sortition, RpcError> {
+        let sortitions: Vec<Sortition> = self.get_json(format!(
+            "{}/v3/sortitions/burn_height/{burn_height}",
+            self.url
+        ))?;
+        sortitions
+            .into_iter()
+            .next()
+            .ok_or_else(|| RpcError::Message(format!("no sortition at burn height {burn_height}")))
     }
 
     pub fn call_with_retry<T, F>(&self, mut func: F, retries: usize) -> Result<T, RpcError>
