@@ -82,7 +82,7 @@ impl MockStacksRpc {
         )
     }
 
-    pub fn get_sortition_mock(&mut self, burn_height: u64) -> Mock {
+    pub fn get_sortition_mock(&mut self, burn_height: u32) -> Mock {
         let body = json!([{
             "burn_block_hash": "0x1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef",
             "burn_block_height": burn_height,
@@ -94,7 +94,16 @@ impl MockStacksRpc {
         )
     }
 
-    pub fn no_sortition_mock(&mut self, burn_height: u64) -> Mock {
+    /// What a node answers when it has no snapshot at `burn_height`.
+    pub fn sortition_not_found_mock(&mut self, burn_height: u32) -> Mock {
+        self.json_mock(
+            &format!("/v3/sortitions/burn_height/{burn_height}"),
+            404,
+            "Could not find snapshot",
+        )
+    }
+
+    pub fn empty_sortition_list_mock(&mut self, burn_height: u32) -> Mock {
         self.json_mock(
             &format!("/v3/sortitions/burn_height/{burn_height}"),
             200,

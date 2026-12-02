@@ -1683,7 +1683,7 @@ mod tests_stacking_orders {
 mod test_rpc_client {
     use clarinet_files::DEFAULT_DERIVATION_PATH;
     use stacks_rpc_client::mock_stacks_rpc::MockStacksRpc;
-    use stacks_rpc_client::rpc_client::NodeInfo;
+    use stacks_rpc_client::rpc_client::{NodeInfo, RpcError};
 
     use super::*;
 
@@ -2002,9 +2002,21 @@ mod test_rpc_client {
     }
 
     #[test]
-    fn get_sortition_fails_when_the_node_has_none() {
+    fn get_sortition_fails_when_the_node_has_no_snapshot() {
         let mut stacks_rpc = MockStacksRpc::new();
-        let _sortition = stacks_rpc.no_sortition_mock(100);
+        let _sortition = stacks_rpc.sortition_not_found_mock(100);
+
+        let error = StacksRpc::new(&stacks_rpc.url)
+            .get_sortition(100)
+            .unwrap_err();
+
+        assert!(matches!(error, RpcError::StatusCode(404)));
+    }
+
+    #[test]
+    fn get_sortition_fails_on_an_empty_list() {
+        let mut stacks_rpc = MockStacksRpc::new();
+        let _sortition = stacks_rpc.empty_sortition_list_mock(100);
 
         let error = StacksRpc::new(&stacks_rpc.url)
             .get_sortition(100)
