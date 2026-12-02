@@ -1313,6 +1313,12 @@ mod batch_tests {
             malformed.push(invalid);
         }
 
+        for name in ["a".repeat(41), "1abc".into()] {
+            let mut invalid = deploy.clone();
+            invalid["name"] = json!(name);
+            malformed.push(invalid);
+        }
+
         session.advance_chain_tip(1);
         for entry in malformed {
             let outcome = execute_block_entry(&mut session, &mut dap, &entry);

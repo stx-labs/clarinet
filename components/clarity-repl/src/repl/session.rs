@@ -957,18 +957,14 @@ impl Session {
         }
 
         // A publish under any other name can't be serialized, in any epoch.
-        let name = match contract.published_name() {
-            Ok(name) => name,
-            Err(error) => {
-                let diagnostic = Diagnostic {
-                    level: Level::Error,
-                    message: bounded_format!("{error}"),
-                    spans: vec![],
-                    suggestion: None,
-                };
-                return Err(ExecutionError::rejected(vec![diagnostic]));
-            }
-        };
+        let name = contract.published_name().map_err(|error| {
+            ExecutionError::rejected(vec![Diagnostic {
+                level: Level::Error,
+                message: bounded_format!("{error}"),
+                spans: vec![],
+                suggestion: None,
+            }])
+        })?;
 
         if current_epoch.rejects_transient_contracts() && name.as_str() == TRANSIENT_CONTRACT_NAME {
             let diagnostic = Diagnostic {
