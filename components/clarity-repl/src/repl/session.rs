@@ -1037,8 +1037,6 @@ impl Session {
         contract: &str,
     ) -> Result<QualifiedContractIdentifier, String> {
         let contract_id = Self::desugar_contract_id(default_deployer, contract)?;
-        // No contract exists under any other name, and a call to one can't be serialized.
-        DeployableContractName::try_from(&contract_id.name)?;
         if self.interpreter.is_mainnet() {
             return Ok(contract_id);
         }
@@ -1120,9 +1118,16 @@ impl Session {
             post_conditions.remap_mainnet_boot_principals()
         };
 
-        // An unresolvable contract id never became a transaction at all.
+        // An unresolvable contract id never became a transaction at all, nor
+        // did a call to a name that can't be serialized.
         let contract_id = self
             .resolve_contract_id(&initial_tx_sender, contract)
+            .and_then(|contract_id| {
+                if kind == CallKind::Transaction {
+                    DeployableContractName::try_from(&contract_id.name)?;
+                }
+                Ok(contract_id)
+            })
             .map_err(|e| {
                 ExecutionError::rejected(vec![Diagnostic {
                     level: Level::Error,

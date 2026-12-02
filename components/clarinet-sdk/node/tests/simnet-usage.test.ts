@@ -501,6 +501,8 @@ describe("simnet can read contracts data vars and maps", () => {
     expect(simnet.getMapEntry("counter", "participants", key)).toStrictEqual(Cl.none());
     expect(simnet.getMapEntry("counter", "missing-map", key)).toStrictEqual(Cl.none());
     expect(simnet.getMapEntry("missing-contract", "participants", key)).toStrictEqual(Cl.none());
+    const unpublishable = `${address1}.${"a".repeat(41)}`;
+    expect(simnet.getMapEntry(unpublishable, "participants", key)).toStrictEqual(Cl.none());
 
     simnet.deployContract(
       "deleted-entry",
@@ -535,6 +537,7 @@ describe("simnet can get contracts info and deploy contracts", () => {
 
     const noSource = simnet.getContractSource(`${deployerAddr}.not-counter`);
     expect(noSource).toBeUndefined();
+    expect(simnet.getContractSource(`${deployerAddr}.${"a".repeat(41)}`)).toBeUndefined();
   });
 
   it("can get contract ast", () => {

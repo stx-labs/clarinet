@@ -1555,22 +1555,28 @@ mod tests {
             "{error}"
         );
 
-        // Built here, past the plan loader that refuses such a target: encoding fails, not panics.
-        let call =
+        let call = |target_len: usize, parameters: Vec<String>| {
             TransactionSpecification::ContractCall(crate::types::ContractCallSpecification {
                 contract_id: QualifiedContractIdentifier::parse(&format!(
                     "{TEST_DEPLOYER}.{}",
-                    "a".repeat(41)
+                    "a".repeat(target_len)
                 ))
                 .unwrap(),
-                expected_sender: sender,
+                expected_sender: sender.clone(),
                 method: "get-value".try_into().unwrap(),
-                parameters: vec![],
+                parameters,
                 cost: 0,
                 anchor_block_only: true,
-            });
-        let error = encode(StacksEpochId::Epoch40, call, 1).unwrap_err();
+            })
+        };
+        // Built here, past the plan loader that refuses such a target: encoding fails, not panics.
+        let error = encode(StacksEpochId::Epoch40, call(41, vec![]), 1).unwrap_err();
         assert!(error.contains("unable to encode contract_call"), "{error}");
+
+        // An argument can't carry such a name: the parser refuses the literal.
+        let argument = format!("'{TEST_DEPLOYER}.{}", "a".repeat(41));
+        let error = encode(StacksEpochId::Epoch41, call(40, vec![argument]), 1).unwrap_err();
+        assert!(error.contains("invalid"), "{error}");
     }
 
     fn requirement_deployment(
