@@ -1,4 +1,5 @@
 ---
+model: claude-fable-5-2
 tools: [read, grep, glob, 'bash(git diff*)', 'bash(git show*)', 'bash(git log*)']
 returns: [back]
 ---
