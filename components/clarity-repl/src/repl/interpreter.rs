@@ -1489,6 +1489,7 @@ impl ClarityInterpreter {
         terms
             .post_conditions
             .validate_for_epoch(epoch)
+            .and_then(|_| super::clarity_values::validate_contract_call_args(&args, epoch))
             .map_err(|error| ContractCallFailure {
                 error: ContractCallError::Uncategorized(error),
                 inclusion: BlockInclusion::Rejected,

@@ -22,7 +22,9 @@ use clarity::vm::{ClarityVersion, EvaluationResult, ExecutionResult, Value};
 use clarity_repl::repl::boot::{
     remap_mainnet_boot_principals, BOOT_MAINNET_ADDRESS, BOOT_TESTNET_ADDRESS,
 };
-use clarity_repl::repl::clarity_values::{uint8_to_string, uint8_to_value, value_from_bytes_exact};
+use clarity_repl::repl::clarity_values::{
+    uint8_to_string, uint8_to_value, validate_contract_call_args, value_from_bytes_exact,
+};
 use clarity_repl::repl::hooks::perf::CostField;
 use clarity_repl::repl::interpreter::{BlockInclusion, FailureKind, FailureReceipt};
 use clarity_repl::repl::post_conditions::{
@@ -32,8 +34,8 @@ use clarity_repl::repl::raw_transaction::RawTransactionMetadata;
 use clarity_repl::repl::session::{CallKind, CostsReport};
 use clarity_repl::repl::settings::RemoteDataSettings;
 use clarity_repl::repl::{
-    clarity_values, epoch_from_str, ClarityCodeSource, ClarityContract, ContractDeployer, Epoch,
-    Session, SessionSettings,
+    clarity_values, epoch_from_str, validate_contract_name, ClarityCodeSource, ClarityContract,
+    ContractDeployer, Epoch, Session, SessionSettings,
 };
 use clarity_repl::utils::sdk_events::serialize_events;
 use clarity_repl::utils::{serialize_display, Environment};
@@ -1194,7 +1196,7 @@ impl SDK {
                 &args.sender,
             )?
             .validate_for_epoch(epoch)?;
-            decode_call_args(&args.args)?;
+            validate_contract_call_args(&decode_call_args(&args.args)?, epoch)?;
             self.charge_preflight_rejection(args)?;
             return Err(TransactionError {
                 message,
@@ -1289,8 +1291,7 @@ impl SDK {
             return Err(format!("Invalid sender address '{}'.", args.sender).into());
         }
 
-        QualifiedContractIdentifier::parse(&format!("{}.{}", args.sender, args.name))
-            .map_err(|error| format!("Invalid contract identifier: {error}"))?;
+        validate_contract_name(&args.name)?;
 
         let track_costs = self.options.track_costs;
         let post_conditions = post_condition_check(

@@ -3,7 +3,9 @@ use std::path::{Path, PathBuf};
 use std::str::FromStr;
 
 use clarinet_defaults::DEFAULT_CLARITY_VERSION;
-use clarity_repl::repl::{ClarityCodeSource, ClarityContract, ContractDeployer};
+use clarity_repl::repl::{
+    validate_contract_name, ClarityCodeSource, ClarityContract, ContractDeployer,
+};
 use indoc::{formatdoc, indoc};
 
 use super::changes::{Changes, FileCreation, FileDeletion, TOMLEdition};
@@ -92,12 +94,13 @@ impl GetChangesForNewContract {
     pub fn new(manifest_location: PathBuf, contract_name: String) -> Self {
         Self {
             manifest_location,
-            contract_name: contract_name.replace('.', "_"),
+            contract_name,
             changes: vec![],
         }
     }
 
     pub fn run(&mut self, include_test: bool) -> Result<Vec<Changes>, String> {
+        validate_contract_name(&self.contract_name)?;
         self.create_template_contract()?;
         if include_test {
             self.create_template_test()?;

@@ -1,6 +1,7 @@
 use std::fmt::Write;
 
 use clarity::codec::StacksMessageCodec;
+use clarity::types::StacksEpochId;
 use clarity::util::hash;
 use clarity::vm::types::serialization::SerializationError;
 use clarity::vm::Value;
@@ -31,6 +32,18 @@ pub fn value_from_bytes_exact(mut bytes: &[u8]) -> Result<Value, SerializationEr
         return Err(SerializationError::LeftoverBytesInDeserialization);
     }
     Ok(value)
+}
+
+/// Apply the transaction argument limit, including principals in nested values.
+pub fn validate_contract_call_args(args: &[Value], epoch: StacksEpochId) -> Result<(), String> {
+    if epoch.enforces_contract_name_length_limit()
+        && args
+            .iter()
+            .any(|value| value.contains_overlong_contract_name().unwrap_or(true))
+    {
+        return Err(stacks_transactions::OverlongContractName::ContractCallArgument.to_string());
+    }
+    Ok(())
 }
 
 pub fn value_to_string(value: &Value) -> String {

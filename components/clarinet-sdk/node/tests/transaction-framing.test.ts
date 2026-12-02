@@ -1,4 +1,4 @@
-import { Cl, Pc } from "@stacks/transactions";
+import { Cl, Pc, contractPrincipalCVFromStandard, type ClarityValue } from "@stacks/transactions";
 import { beforeEach, expect, it } from "vitest";
 import { initSimnet, Simnet, tx } from "..";
 
@@ -95,6 +95,65 @@ it.each([0, 99, 257])("rejects Clarity version %i instead of using a default", (
   // Malformed input throws before the standalone call mines its block.
   expect(simnet.blockHeight).toBe(height + 1);
   expect(simnet.getContractsInterfaces().has(`${sender}.versioned`)).toBe(false);
+});
+
+it("rejects overlong published names before mining or changing state", () => {
+  const nonce = simnet.getAccountNonce(sender);
+  const height = simnet.blockHeight;
+  const name = "a".repeat(41);
+  expect(() => simnet.deployContract(name, "(ok true)", null, sender)).toThrow(
+    /Invalid contract name/,
+  );
+  expect(simnet.mineBlock([tx.deployContract(name, "(ok true)", null, sender)])).toEqual([
+    expect.objectContaining({ status: "rejected" }),
+  ]);
+  expect(simnet.getAccountNonce(sender)).toBe(nonce);
+  expect(simnet.blockHeight).toBe(height + 1);
+  const valid = "a".repeat(40);
+  expect(
+    simnet.deployContract(valid, "(define-data-var answer uint u42)", null, sender).result,
+  ).toEqual(Cl.ok(Cl.bool(true)));
+  expect(simnet.getDataVar(valid, "answer")).toEqual(Cl.uint(42));
+  expect(simnet.getAccountNonce(sender)).toBe(nonce + 1n);
+});
+
+it("rejects nested overlong principals before execution and access checks in epoch 4.1", () => {
+  simnet.setEpoch("4.0");
+  simnet.deployContract(
+    "limits",
+    `
+      (define-data-var saved (optional {who: principal}) none)
+      (define-public (take (p (optional {who: principal}))) (ok (var-set saved p)))
+      (define-private (hidden (p (optional {who: principal}))) (ok true))
+      (define-read-only (matches-saved (p (optional {who: principal}))) (is-eq (var-get saved) p))
+    `,
+    null,
+    sender,
+  );
+  simnet.setEpoch("4.1");
+  let saved: ClarityValue = Cl.none();
+  for (const length of [40, 41, 128]) {
+    const principal = contractPrincipalCVFromStandard(
+      Cl.standardPrincipal(sender),
+      "a".repeat(length),
+    );
+    const arg = Cl.some(Cl.tuple({ who: principal }));
+    const nonce = simnet.getAccountNonce(sender);
+    const outcomes = simnet.mineBlock([
+      tx.callPublicFn("limits", "take", [arg], sender),
+      tx.callPublicFn("limits", "hidden", [arg], sender),
+      tx.callPrivateFn("limits", "hidden", [arg], sender),
+    ]);
+    const rejected = length > 40;
+    expect(outcomes.map((result) => result.status)).toEqual(
+      rejected ? ["rejected", "rejected", "rejected"] : ["success", "included_failure", "success"],
+    );
+    expect(simnet.getAccountNonce(sender)).toBe(nonce + (rejected ? 0n : 3n));
+    if (!rejected) saved = arg;
+    expect(simnet.callReadOnlyFn("limits", "matches-saved", [saved], sender).result).toEqual(
+      Cl.bool(true),
+    );
+  }
 });
 
 it("rejects non-integer versions without coercion and continues mining valid entries", () => {

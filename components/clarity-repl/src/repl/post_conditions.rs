@@ -125,7 +125,22 @@ impl PostConditionCheck {
         };
 
         stacks_transactions::check_post_conditions_supported_in_epoch(conditions, mode, epoch)
-            .map_err(|reason| format!("Invalid Stacks transaction: {reason}"))
+            .map_err(|reason| format!("Invalid Stacks transaction: {reason}"))?;
+        if epoch.enforces_contract_name_length_limit()
+            && conditions.iter().any(|condition| {
+                matches!(
+                    condition,
+                    TransactionPostCondition::Nonfungible(_, _, value, _)
+                        if value.contains_overlong_contract_name().unwrap_or(true)
+                )
+            })
+        {
+            return Err(format!(
+                "Invalid Stacks transaction: {}",
+                stacks_transactions::OverlongContractName::NonfungiblePostCondition
+            ));
+        }
+        Ok(())
     }
 
     /// A VM abort callback that applies this check. A check that cannot run
@@ -442,6 +457,45 @@ mod tests {
             .validate_for_epoch(StacksEpochId::Epoch33)
             .is_err_and(|e| e.contains("Originator post-condition mode is not supported")));
         assert_eq!(check.validate_for_epoch(StacksEpochId::Epoch34), Ok(()));
+    }
+
+    #[test]
+    fn nft_post_condition_principal_names_follow_the_execution_epoch() {
+        use clarity_types::types::{QualifiedContractIdentifier, Value};
+        use stacks_codec::transaction::NonfungibleConditionCode;
+
+        for length in [40, 41, 128] {
+            let value = Value::some(Value::Principal(
+                PrincipalData::parse(&format!("{SENDER}.{}", "a".repeat(length))).unwrap(),
+            ))
+            .unwrap();
+            let id = QualifiedContractIdentifier::parse(&format!("{SENDER}.collectibles")).unwrap();
+            let condition = TransactionPostCondition::Nonfungible(
+                PostConditionPrincipal::Origin,
+                AssetInfo {
+                    contract_address: id.issuer.into(),
+                    contract_name: id.name,
+                    asset_name: "token".try_into().unwrap(),
+                },
+                value,
+                NonfungibleConditionCode::NotSent,
+            );
+            let check = PostConditionCheck::from_hex(
+                &[hex_of(&condition)],
+                TransactionPostConditionMode::Deny,
+                principal(SENDER),
+            )
+            .unwrap();
+            assert_eq!(check.validate_for_epoch(StacksEpochId::Epoch40), Ok(()));
+            if length > 40 {
+                let error = check
+                    .validate_for_epoch(StacksEpochId::Epoch41)
+                    .unwrap_err();
+                assert!(error.contains("NFT post-condition asset value"), "{error}");
+            } else {
+                assert_eq!(check.validate_for_epoch(StacksEpochId::Epoch41), Ok(()));
+            }
+        }
     }
 
     #[test]

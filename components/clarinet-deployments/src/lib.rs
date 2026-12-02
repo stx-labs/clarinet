@@ -32,8 +32,8 @@ use clarity_repl::repl::boot::{
 use clarity_repl::repl::post_conditions::PostConditionCheck;
 use clarity_repl::repl::session::{AnnotatedExecutionResult, CallKind, ExecutionResultMap};
 use clarity_repl::repl::{
-    ClarityCodeSource, ClarityContract, ClarityInterpreter, ContractDeployer, Session,
-    SessionSettings,
+    validate_contract_name, ClarityCodeSource, ClarityContract, ClarityInterpreter,
+    ContractDeployer, Session, SessionSettings,
 };
 use clarity_repl::ueprint;
 use clarity_repl::utils::{remove_env_simnet, Environment};
@@ -1292,9 +1292,8 @@ pub async fn generate_default_deployment_with_cache(
     };
 
     for (name, contract_config) in manifest.contracts.iter() {
-        let Ok(contract_name) = ContractName::try_from(name.to_string()) else {
-            return Err(format!("unable to use {name} as a valid contract name"));
-        };
+        validate_contract_name(name)?;
+        let contract_name = ContractName::try_from(name.as_str()).expect("validated contract name");
 
         let deployer = match &contract_config.deployer {
             ContractDeployer::DefaultDeployer => default_deployer,

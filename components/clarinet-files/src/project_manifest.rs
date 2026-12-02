@@ -8,7 +8,9 @@ use clarity::vm::diagnostic::{Diagnostic, Level};
 use clarity::vm::types::PrincipalData;
 use clarity::vm::ClarityVersion;
 use clarity_repl::repl::boot::BOOT_CONTRACTS_NAMES;
-use clarity_repl::repl::{ClarityCodeSource, ClarityContract, ContractDeployer};
+use clarity_repl::repl::{
+    validate_contract_name, ClarityCodeSource, ClarityContract, ContractDeployer,
+};
 use clarity_repl::{analysis, repl};
 #[cfg(feature = "json_schema")]
 use schemars::JsonSchema;
@@ -319,6 +321,8 @@ impl ProjectManifest {
         config_contracts: &mut BTreeMap<String, ClarityContract>,
         contracts_settings: &mut HashMap<PathBuf, ClarityContractMetadata>,
     ) -> Result<(), String> {
+        validate_contract_name(contract_name)?;
+
         let code_source = match PathBuf::from_str(contract_path) {
             Ok(path) => ClarityCodeSource::ContractOnDisk(path),
             Err(e) => return Err(format!("unable to parse path {contract_path} ({e})")),
@@ -905,6 +909,33 @@ mod tests {
             &PathBuf::from("/tmp/clarinet.toml"),
             false,
         )
+    }
+
+    #[test]
+    fn contract_names_are_validated_when_loading_a_manifest() {
+        for name in [
+            String::new(),
+            "1bad".into(),
+            "_bad".into(),
+            "bad.name".into(),
+            "bad name".into(),
+            "café".into(),
+            "a".repeat(41),
+            "a".repeat(129),
+        ] {
+            let source = format!(
+                "[project]\nname = 'names'\n[contracts.'{name}']\npath = 'contracts/test.clar'\n"
+            );
+            let error = parse_manifest(&source).unwrap_err();
+            assert!(error.contains("Invalid contract name"), "{name}: {error}");
+        }
+        for name in ["a".to_string(), format!("A_{}-9", "a".repeat(36))] {
+            let source = format!(
+                "[project]\nname = 'names'\n[contracts.'{name}']\npath = 'contracts/test.clar'\n"
+            );
+            let manifest = parse_manifest(&source).unwrap();
+            assert_eq!(manifest.contracts[&name].name, name);
+        }
     }
 
     #[test]

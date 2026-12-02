@@ -955,9 +955,20 @@ impl Session {
             return Err(ExecutionError::rejected(vec![diagnostic]));
         }
 
-        if current_epoch.rejects_transient_contracts()
-            && contract.name.as_str() == TRANSIENT_CONTRACT_NAME
-        {
+        let name = match &contract.deployer {
+            ContractDeployer::ContractIdentifier(id) => id.name.as_str(),
+            _ => contract.name.as_str(),
+        };
+        if let Err(message) = super::validate_contract_name(name) {
+            return Err(ExecutionError::rejected(vec![Diagnostic {
+                level: Level::Error,
+                message: BoundedErrorString::from_display(&message),
+                spans: vec![],
+                suggestion: None,
+            }]));
+        }
+
+        if current_epoch.rejects_transient_contracts() && name == TRANSIENT_CONTRACT_NAME {
             let diagnostic = Diagnostic {
                 level: Level::Error,
                 message: bounded_format!(
@@ -2444,6 +2455,166 @@ mod tests {
             .is_err());
 
         assert_eq!(session.get_nonce(&addr).unwrap(), 0);
+    }
+
+    #[test]
+    fn invalid_published_contract_names_are_rejected_without_changing_state() {
+        for epoch in [
+            StacksEpochId::Epoch20,
+            StacksEpochId::Epoch40,
+            StacksEpochId::Epoch41,
+        ] {
+            let mut session = Session::new_without_boot_contracts(SessionSettings {
+                epoch_id: Some(epoch),
+                ..SessionSettings::default()
+            });
+            let sender = session.get_tx_sender();
+            let version = ClarityVersion::default_for_epoch(epoch);
+            for name in [&"a".repeat(41), "", "bad.name"] {
+                let contract = ClarityContractBuilder::new()
+                    .name(name)
+                    .deployer(&sender)
+                    .epoch(epoch)
+                    .clarity_version(version)
+                    .build();
+                let error = session
+                    .deploy_contract_with_inclusion(
+                        &contract,
+                        false,
+                        None,
+                        PostConditionCheck::Unchecked,
+                        None,
+                    )
+                    .unwrap_err();
+                assert_eq!(
+                    error.inclusion,
+                    crate::repl::interpreter::BlockInclusion::Rejected
+                );
+                assert!(error.diagnostics[0]
+                    .diagnostic
+                    .message
+                    .contains("Invalid contract name"));
+                assert_eq!(session.get_nonce(&principal(&sender)).unwrap(), 0);
+                assert_eq!(session.get_tx_sender(), sender);
+                assert!(session.contracts.is_empty());
+            }
+            let mut contract = ClarityContractBuilder::new()
+                .name("valid")
+                .epoch(epoch)
+                .clarity_version(version)
+                .build();
+            contract.deployer = ContractDeployer::ContractIdentifier(
+                QualifiedContractIdentifier::parse(&format!("{sender}.{}", "a".repeat(41)))
+                    .unwrap(),
+            );
+            assert!(session
+                .deploy_contract(&contract, false, None, PostConditionCheck::Unchecked)
+                .unwrap_err()[0]
+                .diagnostic
+                .message
+                .contains("Invalid contract name"));
+            for name in ["a".to_string(), "a".repeat(40)] {
+                let contract = ClarityContractBuilder::new()
+                    .name(&name)
+                    .deployer(&sender)
+                    .epoch(epoch)
+                    .clarity_version(version)
+                    .build();
+                session
+                    .deploy_contract(&contract, false, None, PostConditionCheck::Unchecked)
+                    .unwrap();
+                let id = contract.expect_resolved_contract_identifier(None);
+                assert!(session.contracts.contains_key(&id));
+            }
+            assert_eq!(session.get_nonce(&principal(&sender)).unwrap(), 2);
+        }
+    }
+
+    #[test]
+    fn contract_call_principal_names_follow_the_execution_epoch_and_preserve_stored_values() {
+        let mut session = Session::new_without_boot_contracts(SessionSettings {
+            epoch_id: Some(StacksEpochId::Epoch40),
+            ..SessionSettings::default()
+        });
+        let sender = session.get_tx_sender();
+        let contract = ClarityContractBuilder::new()
+            .deployer(&sender)
+            .epoch(StacksEpochId::Epoch40)
+            .clarity_version(ClarityVersion::Clarity6)
+            .code_source(
+                indoc! {"
+                (define-data-var saved (optional {who: principal}) none)
+                (define-public (take (p (optional {who: principal})))
+                    (ok (var-set saved p)))
+                (define-private (hidden (p (optional {who: principal})))
+                    (ok (var-set saved p)))
+                (define-read-only (read-saved) (var-get saved))
+            "}
+                .into(),
+            )
+            .build();
+        session
+            .deploy_contract(&contract, false, None, PostConditionCheck::Unchecked)
+            .unwrap();
+        let mut saved = Value::none();
+        for epoch in [StacksEpochId::Epoch40, StacksEpochId::Epoch41] {
+            session.update_epoch(epoch);
+            assert_eq!(
+                run_session_snippet(
+                    &mut session,
+                    &format!("(contract-call? '{sender}.contract read-saved)")
+                ),
+                saved,
+            );
+            for length in [40, 41, 128] {
+                let p = Value::Principal(
+                    PrincipalData::parse(&format!("{sender}.{}", "a".repeat(length))).unwrap(),
+                );
+                let arg = Value::some(Value::from(
+                    TupleData::from_data(vec![("who".try_into().unwrap(), p)]).unwrap(),
+                ))
+                .unwrap();
+                for (method, allow_private) in [("take", false), ("hidden", true)] {
+                    let nonce = session.get_nonce(&principal(&sender)).unwrap();
+                    let result = session.call_contract_fn(
+                        &format!("{sender}.contract"),
+                        method,
+                        vec![arg.clone()],
+                        &sender,
+                        allow_private,
+                        false,
+                        CallKind::Transaction,
+                        PostConditionCheck::Unchecked,
+                    );
+                    if epoch == StacksEpochId::Epoch41 && length > 40 {
+                        let error = result.unwrap_err();
+                        assert_eq!(
+                            error.inclusion,
+                            crate::repl::interpreter::BlockInclusion::Rejected
+                        );
+                        assert!(error.diagnostics[0]
+                            .diagnostic
+                            .message
+                            .contains("Contract call argument"));
+                        assert_eq!(session.get_nonce(&principal(&sender)).unwrap(), nonce);
+                    } else {
+                        assert_execution_result_value(
+                            &result,
+                            Value::okay(Value::Bool(true)).unwrap(),
+                        );
+                        assert_eq!(session.get_nonce(&principal(&sender)).unwrap(), nonce + 1);
+                        saved = arg.clone();
+                    }
+                    assert_eq!(
+                        run_session_snippet(
+                            &mut session,
+                            &format!("(contract-call? '{sender}.contract read-saved)")
+                        ),
+                        saved,
+                    );
+                }
+            }
+        }
     }
 
     #[test]

@@ -60,6 +60,69 @@ fn create_new_project(project_name: &str) -> tempfile::TempDir {
 }
 
 #[test]
+fn contract_names_are_rejected_at_creation_and_check_without_partial_files() {
+    let temp = create_new_project("contract_names");
+    let project = temp.path().join("contract_names");
+    let manifest_path = project.join("Clarinet.toml");
+    let original = fs::read_to_string(&manifest_path).unwrap();
+    let contracts_before = fs::read_dir(project.join("contracts")).unwrap().count();
+    for name in [
+        "",
+        "1bad",
+        "_bad",
+        "bad.name",
+        "bad/name",
+        "bad name",
+        "café",
+        &"a".repeat(41),
+    ] {
+        let output = Command::new(env!("CARGO_BIN_EXE_clarinet"))
+            .args(["contract", "new", "--", name])
+            .current_dir(&project)
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(!output.status.success(), "{name}: {stderr}");
+        assert!(stderr.contains("Invalid contract name"), "{name}: {stderr}");
+        assert_eq!(fs::read_to_string(&manifest_path).unwrap(), original);
+        assert_eq!(
+            fs::read_dir(project.join("contracts")).unwrap().count(),
+            contracts_before
+        );
+    }
+    let name = "a".repeat(40);
+    let output = Command::new(env!("CARGO_BIN_EXE_clarinet"))
+        .args(["contract", "new", &name])
+        .current_dir(&project)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(project.join(format!("contracts/{name}.clar")).is_file());
+    assert!(project.join(format!("tests/{name}.test.ts")).is_file());
+    assert!(parse_manifest(&project).contracts.contains_key(&name));
+
+    let name = "a".repeat(41);
+    let mut manifest = fs::read_to_string(&manifest_path).unwrap();
+    manifest.push_str(&format!(
+        "\n[contracts.'{name}']\npath = 'contracts/{name}.clar'\n"
+    ));
+    fs::write(&manifest_path, manifest).unwrap();
+    fs::write(project.join(format!("contracts/{name}.clar")), "(ok true)").unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_clarinet"))
+        .arg("check")
+        .current_dir(&project)
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(!output.status.success(), "{stderr}");
+    assert!(stderr.contains("Invalid contract name"), "{stderr}");
+}
+
+#[test]
 fn deployment_warnings_are_once_per_contract_across_check_environments() {
     let (_temp, project) = create_project_with_env_simnet("deployment_warnings");
     let manifest_path = project.join("Clarinet.toml");

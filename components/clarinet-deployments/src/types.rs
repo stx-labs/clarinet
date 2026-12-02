@@ -12,7 +12,9 @@ use clarity::vm::types::{PrincipalData, QualifiedContractIdentifier, StandardPri
 use clarity::vm::{ClarityName, ClarityVersion, ContractName, Value};
 use clarity_repl::analysis::ast_dependency_detector::DependencySet;
 use clarity_repl::analysis::LintDiagnostic;
-use clarity_repl::repl::{clarity_version_from_u8, clarity_version_to_u8, Session};
+use clarity_repl::repl::{
+    clarity_version_from_u8, clarity_version_to_u8, validate_contract_name, Session,
+};
 use clarity_repl::utils::{remove_env_simnet, Environment};
 use serde::{Deserialize, Serialize};
 use strum::{EnumIter, IntoEnumIterator};
@@ -614,12 +616,9 @@ impl ContractPublishSpecification {
         project_root_location: &Path,
         epoch: StacksEpochId,
     ) -> Result<ContractPublishSpecification, String> {
-        let Ok(contract_name) = ContractName::try_from(specs.contract_name.to_string()) else {
-            return Err(format!(
-                "unable to parse '{}' as a valid contract name",
-                specs.contract_name
-            ));
-        };
+        validate_contract_name(&specs.contract_name)?;
+        let contract_name =
+            ContractName::try_from(specs.contract_name.as_str()).expect("validated contract name");
 
         let Ok(expected_sender) = PrincipalData::parse_standard_principal(&specs.expected_sender)
         else {
@@ -718,6 +717,7 @@ impl RequirementPublishSpecification {
                 specs.contract_id
             ));
         };
+        validate_contract_name(contract_id.name.as_str())?;
 
         let Ok(remap_sender) = PrincipalData::parse_standard_principal(&specs.remap_sender) else {
             return Err(format!(
@@ -809,12 +809,9 @@ impl EmulatedContractPublishSpecification {
         source: Option<String>,
         epoch: StacksEpochId,
     ) -> Result<EmulatedContractPublishSpecification, String> {
-        let Ok(contract_name) = ContractName::try_from(specs.contract_name.to_string()) else {
-            return Err(format!(
-                "unable to parse '{}' as a valid contract name",
-                specs.contract_name
-            ));
-        };
+        validate_contract_name(&specs.contract_name)?;
+        let contract_name =
+            ContractName::try_from(specs.contract_name.as_str()).expect("validated contract name");
 
         let Ok(emulated_sender) = PrincipalData::parse_standard_principal(&specs.emulated_sender)
         else {
@@ -1569,6 +1566,69 @@ mod tests {
     use pretty_assertions::assert_eq;
 
     use super::*;
+
+    #[test]
+    fn publish_plan_contract_names_obey_the_node_limit_in_every_epoch() {
+        let directory = tempfile::tempdir().unwrap();
+        std::fs::write(directory.path().join("contract.clar"), "(ok true)").unwrap();
+        let sender = "ST000000000000000000002AMW42H";
+        for epoch in [
+            StacksEpochId::Epoch20,
+            StacksEpochId::Epoch40,
+            StacksEpochId::Epoch41,
+        ] {
+            for length in [40, 41] {
+                let name = "a".repeat(length);
+                let publish = ContractPublishSpecification::from_specifications(
+                    &ContractPublishSpecificationFile {
+                        contract_name: name.clone(),
+                        expected_sender: sender.into(),
+                        cost: 0,
+                        path: "contract.clar".into(),
+                        anchor_block_only: None,
+                        clarity_version: None,
+                    },
+                    directory.path(),
+                    epoch,
+                )
+                .map(|spec| spec.contract_name);
+                let emulated = EmulatedContractPublishSpecification::from_specifications(
+                    &EmulatedContractPublishSpecificationFile {
+                        contract_name: name.clone(),
+                        emulated_sender: sender.into(),
+                        path: "contract.clar".into(),
+                        clarity_version: None,
+                        remap_principals: None,
+                    },
+                    directory.path(),
+                    None,
+                    epoch,
+                )
+                .map(|spec| spec.contract_name);
+                let requirement = RequirementPublishSpecification::from_specifications(
+                    &RequirementPublishSpecificationFile {
+                        contract_id: format!("{sender}.{name}"),
+                        remap_sender: sender.into(),
+                        remap_principals: None,
+                        cost: 0,
+                        path: "contract.clar".into(),
+                        clarity_version: None,
+                    },
+                    directory.path(),
+                    epoch,
+                )
+                .map(|spec| spec.contract_id.name);
+                for result in [publish, emulated, requirement] {
+                    if length > 40 {
+                        let error = result.unwrap_err();
+                        assert!(error.contains("Invalid contract name"), "{epoch}: {error}");
+                    } else {
+                        assert_eq!(result.unwrap().as_str(), name);
+                    }
+                }
+            }
+        }
+    }
 
     #[test]
     fn omitted_publish_version_follows_epoch_but_explicit_pin_is_preserved() {

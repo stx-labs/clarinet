@@ -23,6 +23,9 @@ use std::path::PathBuf;
 use clarinet_defaults::DEFAULT_EPOCH;
 use clarity::types::StacksEpochId;
 use clarity::vm::ClarityVersion;
+use clarity_types::representations::{
+    CONTRACT_MAX_NAME_LENGTH, CONTRACT_MIN_NAME_LENGTH, CONTRACT_NAME_REGEX,
+};
 use clarity_types::types::{PrincipalData, QualifiedContractIdentifier, StandardPrincipalData};
 pub use interpreter::ClarityInterpreter;
 use serde::ser::{SerializeMap, Serializer};
@@ -60,6 +63,20 @@ pub fn clarity_version_from_u8(value: u8) -> Option<ClarityVersion> {
 /// Like [`clarity_version_from_u8`], rejecting values that do not fit in a `u8`.
 pub fn clarity_version_from_u32(value: u32) -> Option<ClarityVersion> {
     u8::try_from(value).ok().and_then(clarity_version_from_u8)
+}
+
+/// Validate a published name without narrowing historical principal values.
+pub fn validate_contract_name(name: &str) -> Result<(), String> {
+    if !(CONTRACT_MIN_NAME_LENGTH..=CONTRACT_MAX_NAME_LENGTH).contains(&name.len())
+        || !CONTRACT_NAME_REGEX.is_match(name)
+    {
+        return Err(format!(
+            "Invalid contract name '{name}': expected {CONTRACT_MIN_NAME_LENGTH} to \
+             {CONTRACT_MAX_NAME_LENGTH} ASCII characters, starting with a letter and \
+             containing only letters, digits, '-' or '_'"
+        ));
+    }
+    Ok(())
 }
 
 /// Whether a new contract can be published at `version` in `epoch`. Epochs that

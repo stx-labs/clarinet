@@ -734,6 +734,8 @@ fn execute_block_entry(
                             .map_err(|e| reject(format!("Invalid Clarity argument: {e}")))
                     })
                     .collect::<Result<Vec<_>, _>>()?;
+                clarity_repl::repl::clarity_values::validate_contract_call_args(&args, epoch)
+                    .map_err(reject)?;
                 let required_access = if operation == "callPrivateFn" {
                     ContractInterfaceFunctionAccess::private
                 } else {
@@ -1272,6 +1274,9 @@ mod batch_tests {
             invalid["options"] = options;
             malformed.push(invalid);
         }
+        let mut invalid = deploy.clone();
+        invalid["name"] = json!("a".repeat(41));
+        malformed.push(invalid);
 
         session.advance_chain_tip(1);
         for entry in malformed {
@@ -1319,6 +1324,63 @@ mod batch_tests {
             session.contracts[&id].analysis.clarity_version,
             clarity::vm::ClarityVersion::Clarity2
         );
+    }
+
+    #[test]
+    fn debug_batch_rejects_overlong_call_arguments_before_access_checks() {
+        for epoch in [StacksEpochId::Epoch40, StacksEpochId::Epoch41] {
+            let mut session = Session::new_without_boot_contracts(SessionSettings {
+                epoch_id: Some(epoch),
+                ..SessionSettings::default()
+            });
+            let sender = session.get_tx_sender();
+            let principal = PrincipalData::parse(&sender).unwrap();
+            let mut dap = DAPDebugger::no_op();
+            let deployment = json!({
+                "type": "deployContract", "name": "limits", "sender": sender,
+                "content": "(define-public (take (p (optional principal))) (ok true)) (define-private (hidden (p (optional principal))) (ok true))",
+            });
+            assert_eq!(
+                execute_block_entry(&mut session, &mut dap, &deployment)["status"],
+                "success"
+            );
+            for length in [40, 41] {
+                let arg = Value::some(Value::Principal(
+                    PrincipalData::parse(&format!("{sender}.{}", "a".repeat(length))).unwrap(),
+                ))
+                .unwrap();
+                for method in ["take", "hidden"] {
+                    let nonce = session.get_nonce(&principal).unwrap();
+                    let outcome = execute_block_entry(
+                        &mut session,
+                        &mut dap,
+                        &json!({
+                            "type": "callPublicFn", "contract": "limits", "function": method,
+                            "args": [to_raw_value(&arg)], "sender": sender,
+                        }),
+                    );
+                    if epoch == StacksEpochId::Epoch41 && length > 40 {
+                        assert_eq!(outcome["status"], "rejected", "{outcome}");
+                        assert!(outcome["error"]
+                            .as_str()
+                            .unwrap()
+                            .contains("Contract call argument"));
+                        assert_eq!(session.get_nonce(&principal).unwrap(), nonce);
+                    } else {
+                        assert_eq!(
+                            outcome["status"],
+                            if method == "take" {
+                                "success"
+                            } else {
+                                "included_failure"
+                            },
+                            "{outcome}"
+                        );
+                        assert_eq!(session.get_nonce(&principal).unwrap(), nonce + 1);
+                    }
+                }
+            }
+        }
     }
 
     #[test]
