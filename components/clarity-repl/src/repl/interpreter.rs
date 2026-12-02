@@ -1296,6 +1296,12 @@ impl ClarityInterpreter {
         recipient: PrincipalData,
         hooks: Vec<&mut dyn EvalHook>,
     ) -> Result<ExecutionResult, ExecutionError> {
+        let epoch = self.datastore.get_current_epoch();
+        if epoch.enforces_contract_name_length_limit() && recipient.has_overlong_contract_name() {
+            return Err(ExecutionError::rejected(vec![runtime_diagnostic(
+                stacks_transactions::OverlongContractName::TokenTransferRecipient,
+            )]));
+        }
         let sender: PrincipalData = self.tx_sender.clone().into();
         if recipient == sender {
             return Err(ExecutionError::rejected(vec![runtime_diagnostic(
@@ -1312,44 +1318,37 @@ impl ClarityInterpreter {
             post_conditions: PostConditionCheck::Unchecked,
         };
         let id = QualifiedContractIdentifier::transient();
-        self.execute_transaction_payload(
-            &id,
-            self.datastore.get_current_epoch(),
-            false,
-            hooks,
-            &terms,
-            |connection, _| {
-                let (value, _, events) = match connection.run_stx_transfer(
-                    &sender,
-                    &recipient,
-                    amount.into(),
-                    &clarity_types::types::BuffData {
-                        data: EMPTY_TOKEN_TRANSFER_MEMO.to_vec(),
-                    },
-                ) {
-                    Ok(result) => result,
-                    Err(error) => {
-                        // The upstream payload frame has already rolled back.
-                        // Convert before settlement so hooks see the final response.
-                        let reason = match error {
-                            ClarityError::Interpreter(VmExecutionError::Internal(
-                                VmInternalError::InsufficientBalance,
-                            )) => {
-                                format!("insufficient unlocked balance to send {amount} uSTX")
-                            }
-                            error => error.to_string(),
-                        };
-                        return Err(ClarityError::BadTransaction(format!(
-                            "Invalid TokenTransfer: {reason}"
-                        )));
-                    }
-                };
-                Ok((
-                    EvaluationResult::Snippet(SnippetEvaluationResult { result: value }),
-                    events,
-                ))
-            },
-        )
+        self.execute_transaction_payload(&id, epoch, false, hooks, &terms, |connection, _| {
+            let (value, _, events) = match connection.run_stx_transfer(
+                &sender,
+                &recipient,
+                amount.into(),
+                &clarity_types::types::BuffData {
+                    data: EMPTY_TOKEN_TRANSFER_MEMO.to_vec(),
+                },
+            ) {
+                Ok(result) => result,
+                Err(error) => {
+                    // The upstream payload frame has already rolled back.
+                    // Convert before settlement so hooks see the final response.
+                    let reason = match error {
+                        ClarityError::Interpreter(VmExecutionError::Internal(
+                            VmInternalError::InsufficientBalance,
+                        )) => {
+                            format!("insufficient unlocked balance to send {amount} uSTX")
+                        }
+                        error => error.to_string(),
+                    };
+                    return Err(ClarityError::BadTransaction(format!(
+                        "Invalid TokenTransfer: {reason}"
+                    )));
+                }
+            };
+            Ok((
+                EvaluationResult::Snippet(SnippetEvaluationResult { result: value }),
+                events,
+            ))
+        })
         .map_err(|failure| ExecutionError {
             diagnostics: vec![LintDiagnostic::from(runtime_diagnostic(&failure.error))],
             inclusion: failure.inclusion,
