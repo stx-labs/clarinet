@@ -207,7 +207,7 @@ impl GetChangesForNewContract {
         let contract_config = ClarityContract {
             code_source: ClarityCodeSource::ContractOnDisk(contract_path),
             deployer: ContractDeployer::DefaultDeployer,
-            name: self.contract_name.to_string(),
+            name: self.contract_name.clone(),
             clarity_version: DEFAULT_CLARITY_VERSION,
             epoch: clarity_repl::repl::Epoch::Latest,
             skip_analysis: false,

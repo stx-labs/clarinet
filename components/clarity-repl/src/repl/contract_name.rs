@@ -1,8 +1,10 @@
 use std::fmt;
+use std::ops::Deref;
 use std::str::FromStr;
 
 use clarity_types::representations::CONTRACT_MAX_NAME_LENGTH;
 use clarity_types::ContractName;
+use serde::{Deserialize, Deserializer};
 
 /// A name a contract can be published under: 1 to 40 bytes, starting with a
 /// letter, followed by letters, digits, `-` or `_`. Like `ContractName`, it
@@ -17,6 +19,14 @@ pub struct DeployableContractName(ContractName);
 impl DeployableContractName {
     pub fn as_str(&self) -> &str {
         self.0.as_str()
+    }
+}
+
+impl Deref for DeployableContractName {
+    type Target = str;
+
+    fn deref(&self) -> &str {
+        self.as_str()
     }
 }
 
@@ -57,6 +67,20 @@ impl FromStr for DeployableContractName {
 impl From<InvalidContractName> for String {
     fn from(error: InvalidContractName) -> Self {
         error.to_string()
+    }
+}
+
+impl<'de> Deserialize<'de> for DeployableContractName {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        String::deserialize(deserializer)?
+            .parse()
+            .map_err(serde::de::Error::custom)
+    }
+}
+
+impl AsRef<ContractName> for DeployableContractName {
+    fn as_ref(&self) -> &ContractName {
+        &self.0
     }
 }
 

@@ -21,6 +21,7 @@ use comfy_table::Table;
 use serde::Serialize;
 use stacks_common::bounded_format;
 
+use super::contract_name::DeployableContractName;
 use super::diagnostic::output_diagnostic;
 use super::hooks::logger::LoggerHook;
 use super::hooks::perf::{CostField, PerfHook};
@@ -1259,11 +1260,13 @@ impl Session {
             .map_err(Vec::from)
     }
 
-    fn next_snippet_contract_name(&self) -> String {
+    fn next_snippet_contract_name(&self) -> DeployableContractName {
         format!(
             "contract-{}",
             self.contracts.len() + self.unsaved_definition_snippets
         )
+        .parse()
+        .expect("snippet contract names are deployable")
     }
 
     fn record_snippet_result(
@@ -2344,7 +2347,7 @@ mod tests {
         // can not use ClarityContractBuilder to build an invalid contract
         let contract = ClarityContract {
             code_source: ClarityCodeSource::ContractInMemory(snippet.to_string()),
-            name: "should_error".to_string(),
+            name: "should_error".parse().unwrap(),
             deployer: ContractDeployer::Address("ST000000000000000000002AMW42H".into()),
             clarity_version: ClarityVersion::Clarity2,
             epoch: Epoch::Specific(StacksEpochId::Epoch2_05),
@@ -2795,7 +2798,7 @@ mod tests {
     }
 
     #[test]
-    fn deploy_rejects_names_that_cannot_be_published() {
+    fn deploy_rejects_an_identifier_deployer_that_cannot_be_published() {
         let deployer = "ST1SJ3DTE5DN7X54YDH5D64R3BCB6A2AG2ZQ8YPD5";
         // Unlike names carried in values, this limit predates epoch 4.1.
         let epoch = StacksEpochId::Epoch40;
@@ -2803,14 +2806,12 @@ mod tests {
             epoch_id: Some(epoch),
             ..SessionSettings::default()
         });
-        let contract = |name_len: usize| {
-            ClarityContractBuilder::new()
-                .name(&"a".repeat(name_len))
-                .deployer(deployer)
-                .epoch(epoch)
-                .clarity_version(ClarityVersion::default_for_epoch(epoch))
-                .build()
-        };
+        let mut contract = ClarityContractBuilder::new()
+            .name(&"a".repeat(40))
+            .deployer(deployer)
+            .epoch(epoch)
+            .clarity_version(ClarityVersion::default_for_epoch(epoch))
+            .build();
         let mut deploy = |contract: &ClarityContract| {
             session.deploy_contract_with_inclusion(
                 contract,
@@ -2820,23 +2821,19 @@ mod tests {
                 None,
             )
         };
-        deploy(&contract(40)).unwrap();
-        let error = deploy(&contract(41)).unwrap_err();
+        deploy(&contract).unwrap();
+
+        // The identifier's name is the one published, and it is not typed.
+        contract.deployer = ContractDeployer::ContractIdentifier(
+            QualifiedContractIdentifier::parse(&format!("{deployer}.{}", "a".repeat(41))).unwrap(),
+        );
+        let error = deploy(&contract).unwrap_err();
         assert!(!error.inclusion.is_included());
         let message = &error.diagnostics[0].diagnostic.message;
         assert!(
             message.contains("is 41 bytes long, the limit is 40"),
             "{message}"
         );
-
-        // A contract identifier given as deployer carries the published name.
-        let mut contract = contract(40);
-        contract.deployer = ContractDeployer::ContractIdentifier(
-            QualifiedContractIdentifier::parse(&format!("{deployer}.{}", "a".repeat(41))).unwrap(),
-        );
-        let error = deploy(&contract).unwrap_err();
-        assert!(!error.inclusion.is_included());
-
         // Only the first deploy was charged.
         assert_eq!(session.get_nonce(&principal(deployer)).unwrap(), 1);
     }
@@ -3221,7 +3218,7 @@ mod tests {
 
         let contract = ClarityContract {
             code_source: ClarityCodeSource::ContractInMemory(snippet.to_string()),
-            name: "contract".to_string(),
+            name: "contract".parse().unwrap(),
             deployer: ContractDeployer::Address("ST000000000000000000002AMW42H".into()),
             clarity_version: ClarityVersion::Clarity2,
             epoch: Epoch::Specific(StacksEpochId::Epoch25),

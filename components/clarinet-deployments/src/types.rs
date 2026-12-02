@@ -9,7 +9,7 @@ use clarity::vm::analysis::ContractAnalysis;
 use clarity::vm::ast::ContractAST;
 use clarity::vm::diagnostic::Diagnostic;
 use clarity::vm::types::{PrincipalData, QualifiedContractIdentifier, StandardPrincipalData};
-use clarity::vm::{ClarityName, ClarityVersion, ContractName, Value};
+use clarity::vm::{ClarityName, ClarityVersion, Value};
 use clarity_repl::analysis::ast_dependency_detector::DependencySet;
 use clarity_repl::analysis::LintDiagnostic;
 use clarity_repl::repl::contract_name::DeployableContractName;
@@ -600,7 +600,7 @@ impl ContractCallSpecification {
 
 #[derive(Debug, PartialEq, Clone)]
 pub struct ContractPublishSpecification {
-    pub contract_name: ContractName,
+    pub contract_name: DeployableContractName,
     pub expected_sender: StandardPrincipalData,
     pub location: PathBuf,
     pub source: String,
@@ -615,10 +615,7 @@ impl ContractPublishSpecification {
         project_root_location: &Path,
         epoch: StacksEpochId,
     ) -> Result<ContractPublishSpecification, String> {
-        let contract_name: ContractName = specs
-            .contract_name
-            .parse::<DeployableContractName>()?
-            .into();
+        let contract_name: DeployableContractName = specs.contract_name.parse()?;
 
         let Ok(expected_sender) = PrincipalData::parse_standard_principal(&specs.expected_sender)
         else {
@@ -795,7 +792,7 @@ impl EmulatedContractCallSpecification {
 
 #[derive(Debug, PartialEq, Clone)]
 pub struct EmulatedContractPublishSpecification {
-    pub contract_name: ContractName,
+    pub contract_name: DeployableContractName,
     pub emulated_sender: StandardPrincipalData,
     pub source: String,
     pub clarity_version: ClarityVersion,
@@ -813,10 +810,7 @@ impl EmulatedContractPublishSpecification {
         source: Option<String>,
         epoch: StacksEpochId,
     ) -> Result<EmulatedContractPublishSpecification, String> {
-        let contract_name: ContractName = specs
-            .contract_name
-            .parse::<DeployableContractName>()?
-            .into();
+        let contract_name: DeployableContractName = specs.contract_name.parse()?;
 
         let Ok(emulated_sender) = PrincipalData::parse_standard_principal(&specs.emulated_sender)
         else {
@@ -1072,7 +1066,7 @@ impl DeploymentSpecification {
                                     });
 
                                     let spec = EmulatedContractPublishSpecification::from_specifications(spec, project_root, source, epoch)?;
-                                    let contract_id = QualifiedContractIdentifier::new(spec.emulated_sender.clone(), spec.contract_name.clone());
+                                    let contract_id = QualifiedContractIdentifier::new(spec.emulated_sender.clone(), spec.contract_name.clone().into());
                                     contracts.insert(contract_id, (spec.source.clone(), spec.location.clone()));
                                     TransactionSpecification::EmulatedContractPublish(spec)
                                 }
@@ -1141,7 +1135,7 @@ impl DeploymentSpecification {
                                         spec.source = stripped;
                                     }
 
-                                    let contract_id = QualifiedContractIdentifier::new(spec.expected_sender.clone(), spec.contract_name.clone());
+                                    let contract_id = QualifiedContractIdentifier::new(spec.expected_sender.clone(), spec.contract_name.clone().into());
                                     contracts.insert(contract_id, (spec.source.clone(), spec.location.clone()));
                                     TransactionSpecification::ContractPublish(spec)
                                 }

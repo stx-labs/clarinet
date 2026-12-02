@@ -557,7 +557,7 @@ fn run_deployment_plan(
                 TransactionSpecification::EmulatedContractPublish(tx) => {
                     let contract_id = QualifiedContractIdentifier::new(
                         tx.emulated_sender.clone(),
-                        tx.contract_name.clone(),
+                        tx.contract_name.clone().into(),
                     );
 
                     // Skip deploying contracts that were already deployed as boot
@@ -622,7 +622,7 @@ fn handle_emulated_contract_publish(
     let contract = ClarityContract {
         code_source: ClarityCodeSource::ContractInMemory(source),
         deployer: ContractDeployer::Address(tx.emulated_sender.to_string()),
-        name: tx.contract_name.to_string(),
+        name: tx.contract_name.clone(),
         clarity_version: tx.clarity_version,
         epoch: clarity_repl::repl::Epoch::Specific(epoch),
         skip_analysis: tx.skip_analysis,
@@ -967,7 +967,7 @@ pub async fn generate_default_deployment_with_cache(
             let temp_contract = ClarityContract {
                 code_source: ClarityCodeSource::ContractInMemory(custom_source.clone()),
                 deployer: ContractDeployer::Address(default_deployer_address.to_address()),
-                name: contract_name.clone(),
+                name: contract_name.parse()?,
                 clarity_version,
                 epoch: clarity_repl::repl::Epoch::Specific(epoch),
                 skip_analysis: false,
@@ -1060,6 +1060,8 @@ pub async fn generate_default_deployment_with_cache(
 
                     contract_epochs.insert(contract_id.clone(), epoch);
 
+                    let name: DeployableContractName = contract_id.name.as_str().parse()?;
+
                     // Build the struct representing the requirement in the deployment
                     if matches!(network, StacksNetwork::Simnet) {
                         if !simnet_remote_data {
@@ -1071,7 +1073,7 @@ pub async fn generate_default_deployment_with_cache(
                                 BTreeMap::new()
                             };
                             let data = EmulatedContractPublishSpecification {
-                                contract_name: contract_id.name.clone(),
+                                contract_name: name.clone(),
                                 emulated_sender: contract_id.issuer.clone(),
                                 source: source.clone(),
                                 location: contract_location,
@@ -1106,7 +1108,7 @@ pub async fn generate_default_deployment_with_cache(
                     // Compute the AST
                     let contract = ClarityContract {
                         code_source: ClarityCodeSource::ContractInMemory(source),
-                        name: contract_id.name.to_string(),
+                        name,
                         deployer: ContractDeployer::ContractIdentifier(contract_id.clone()),
                         clarity_version,
                         epoch: clarity_repl::repl::Epoch::Specific(epoch),
@@ -1293,7 +1295,7 @@ pub async fn generate_default_deployment_with_cache(
     };
 
     for (name, contract_config) in manifest.contracts.iter() {
-        let contract_name: ContractName = name.parse::<DeployableContractName>()?.into();
+        let contract_name = contract_config.name.clone();
 
         let deployer = match &contract_config.deployer {
             ContractDeployer::DefaultDeployer => default_deployer,
@@ -1344,7 +1346,8 @@ pub async fn generate_default_deployment_with_cache(
             BTreeMap::new()
         };
 
-        let contract_id = QualifiedContractIdentifier::new(sender.clone(), contract_name.clone());
+        let contract_id =
+            QualifiedContractIdentifier::new(sender.clone(), contract_name.clone().into());
 
         let epoch = contract_config.epoch.resolve();
 
@@ -1354,7 +1357,7 @@ pub async fn generate_default_deployment_with_cache(
                 ClarityContract {
                     code_source: ClarityCodeSource::ContractInMemory(source.clone()),
                     deployer: ContractDeployer::Address(sender.to_address()),
-                    name: contract_name.to_string(),
+                    name: contract_name.clone(),
                     clarity_version: contract_config.clarity_version,
                     epoch: clarity_repl::repl::Epoch::Specific(epoch),
                     skip_analysis: false,
@@ -1812,7 +1815,7 @@ mod tests {
         let mut session = Session::new(SessionSettings::default());
         session.update_epoch(StacksEpochId::Epoch40);
         let mut spec = EmulatedContractPublishSpecification {
-            contract_name: ContractName::try_from("historical").unwrap(),
+            contract_name: "historical".parse().unwrap(),
             emulated_sender: PrincipalData::parse_standard_principal(DEPLOYER).unwrap(),
             source: "(define-read-only (get-value) u1)".into(),
             clarity_version: ClarityVersion::Clarity2,
@@ -1835,14 +1838,14 @@ mod tests {
         };
         assert_eq!(value.result, Value::UInt(1));
 
-        spec.contract_name = ContractName::try_from("new-old-version").unwrap();
+        spec.contract_name = "new-old-version".parse().unwrap();
         spec.skip_analysis = true;
         let errors =
             handle_emulated_contract_publish(&mut session, &spec, None, StacksEpochId::Epoch41)
                 .unwrap_err();
         assert!(errors[0].diagnostic.message.contains("Clarity 2"));
         assert!(errors[0].diagnostic.message.contains("4.1"));
-        spec.contract_name = ContractName::try_from("new-latest-version").unwrap();
+        spec.contract_name = "new-latest-version".parse().unwrap();
         spec.clarity_version = ClarityVersion::Clarity7;
         handle_emulated_contract_publish(&mut session, &spec, None, StacksEpochId::Epoch41)
             .unwrap();
@@ -1872,7 +1875,7 @@ mod tests {
             let deployer = PrincipalData::parse_standard_principal(DEPLOYER).unwrap();
             let principal: PrincipalData = deployer.clone().into();
             let mut spec = EmulatedContractPublishSpecification {
-                contract_name: ContractName::from_literal("__transient"),
+                contract_name: "__transient".parse().unwrap(),
                 emulated_sender: deployer.clone(),
                 source: "(define-read-only (get-value) u1)".into(),
                 clarity_version,
@@ -1889,7 +1892,8 @@ mod tests {
                     .message
                     .contains("Transient contract not supported in Epoch 4.1"));
                 assert_eq!(session.get_nonce(&principal).unwrap(), 0);
-                let id = QualifiedContractIdentifier::new(deployer, spec.contract_name.clone());
+                let id =
+                    QualifiedContractIdentifier::new(deployer, spec.contract_name.clone().into());
                 assert!(!session.contracts.contains_key(&id));
             } else {
                 result.unwrap();
@@ -1898,7 +1902,7 @@ mod tests {
             assert_eq!(session.get_tx_sender(), sender);
 
             let before = session.get_nonce(&principal).unwrap();
-            spec.contract_name = ContractName::from_literal("ordinary");
+            spec.contract_name = "ordinary".parse().unwrap();
             handle_emulated_contract_publish(&mut session, &spec, None, epoch).unwrap();
             assert_eq!(session.get_nonce(&principal).unwrap(), before + 1);
             assert_eq!(session.get_tx_sender(), sender);
@@ -1912,7 +1916,7 @@ mod tests {
         epoch: StacksEpochId,
     ) -> Result<AnnotatedExecutionResult, Vec<LintDiagnostic>> {
         let emulated_publish_spec = EmulatedContractPublishSpecification {
-            contract_name: ContractName::try_from(name).unwrap(),
+            contract_name: name.parse().unwrap(),
             emulated_sender: PrincipalData::parse_standard_principal(DEPLOYER).unwrap(),
             source: source.to_string(),
             clarity_version: ClarityVersion::Clarity2,
@@ -1936,7 +1940,7 @@ mod tests {
 
         fn spec(source: &str, remapped: bool) -> EmulatedContractPublishSpecification {
             EmulatedContractPublishSpecification {
-                contract_name: ContractName::from_literal("staker"),
+                contract_name: "staker".parse().unwrap(),
                 emulated_sender: PrincipalData::parse_standard_principal(DEPLOYER).unwrap(),
                 source: source.to_string(),
                 clarity_version: ClarityVersion::Clarity2,
@@ -2207,7 +2211,7 @@ mod tests {
         .unwrap();
 
         let spec = EmulatedContractPublishSpecification {
-            contract_name: ContractName::from_literal("lint-test"),
+            contract_name: "lint-test".parse().unwrap(),
             emulated_sender: PrincipalData::parse_standard_principal(DEPLOYER).unwrap(),
             source: LINT_TRIGGERING_SOURCE.to_string(),
             clarity_version: ClarityVersion::Clarity2,
@@ -2244,7 +2248,7 @@ mod tests {
         .unwrap();
 
         let spec = EmulatedContractPublishSpecification {
-            contract_name: ContractName::from_literal("lint-test"),
+            contract_name: "lint-test".parse().unwrap(),
             emulated_sender: PrincipalData::parse_standard_principal(DEPLOYER).unwrap(),
             source: LINT_TRIGGERING_SOURCE.to_string(),
             clarity_version: ClarityVersion::Clarity2,
@@ -2291,7 +2295,7 @@ mod tests {
             .disable_all_lints();
 
         let spec = EmulatedContractPublishSpecification {
-            contract_name: ContractName::from_literal("lint-test"),
+            contract_name: "lint-test".parse().unwrap(),
             emulated_sender: PrincipalData::parse_standard_principal(DEPLOYER).unwrap(),
             source: LINT_TRIGGERING_SOURCE.to_string(),
             clarity_version: ClarityVersion::Clarity2,
@@ -2348,7 +2352,7 @@ mod tests {
                     id: 0,
                     transactions: vec![TransactionSpecification::EmulatedContractPublish(
                         EmulatedContractPublishSpecification {
-                            contract_name: ContractName::from_literal("lint-test"),
+                            contract_name: "lint-test".parse().unwrap(),
                             emulated_sender: PrincipalData::parse_standard_principal(DEPLOYER)
                                 .unwrap(),
                             source: LINT_TRIGGERING_SOURCE.to_string(),
@@ -2456,7 +2460,7 @@ mod tests {
         let contract = ClarityContract {
             code_source: ClarityCodeSource::ContractInMemory(source.to_string()),
             deployer: ContractDeployer::Address(DEPLOYER.to_string()),
-            name: "dummy".to_string(),
+            name: "dummy".parse().unwrap(),
             clarity_version: ClarityVersion::Clarity3,
             epoch: clarity_repl::repl::Epoch::Specific(StacksEpochId::Epoch31),
             skip_analysis: false,

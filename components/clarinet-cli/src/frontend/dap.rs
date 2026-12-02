@@ -657,6 +657,7 @@ fn execute_block_entry(
     use clarity::vm::analysis::contract_interface_builder::ContractInterfaceFunctionAccess;
     use clarity::vm::types::Value;
     use clarity::vm::{ClarityVersion, ExecutionResult};
+    use clarity_repl::repl::contract_name::{DeployableContractName, InvalidContractName};
     use clarity_repl::repl::interpreter::{
         validate_call_args_for_epoch, BlockInclusion, FailureKind,
     };
@@ -801,7 +802,9 @@ fn execute_block_entry(
                 })
             }
             "deployContract" => {
-                let name = nonempty_field("name")?;
+                let name: DeployableContractName = nonempty_field("name")?
+                    .parse()
+                    .map_err(|error: InvalidContractName| reject(error.into()))?;
                 let content = string_field("content")?;
                 let contract_id =
                     QualifiedContractIdentifier::parse(&format!("{sender}.{name}"))
@@ -815,7 +818,7 @@ fn execute_block_entry(
                 };
                 dap.prepare_for_call(&contract_id, content);
                 let contract = ClarityContract {
-                    name: name.into(),
+                    name,
                     code_source: ClarityCodeSource::ContractInMemory(
                         session.remap_user_snippet(content.into()),
                     ),

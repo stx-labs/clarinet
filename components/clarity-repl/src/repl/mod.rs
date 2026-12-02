@@ -217,7 +217,7 @@ impl Display for Epoch {
 #[derive(Deserialize, Debug, Clone)]
 pub struct ClarityContract {
     pub code_source: ClarityCodeSource,
-    pub name: String,
+    pub name: DeployableContractName,
     pub deployer: ContractDeployer,
     pub clarity_version: ClarityVersion,
     pub epoch: Epoch,
@@ -284,10 +284,9 @@ impl ClarityContract {
     /// given as deployer carries its own.
     pub fn published_name(&self) -> Result<DeployableContractName, InvalidContractName> {
         match &self.deployer {
-            ContractDeployer::ContractIdentifier(id) => id.name.as_str(),
-            _ => &self.name,
+            ContractDeployer::ContractIdentifier(id) => id.name.as_str().parse(),
+            _ => Ok(self.name.clone()),
         }
-        .parse()
     }
 
     pub fn expect_resolved_contract_identifier(
@@ -307,12 +306,7 @@ impl ClarityContract {
                 .clone(),
             _ => panic!("deployer expected to be resolved"),
         };
-        let contract_name = self
-            .name
-            .clone()
-            .try_into()
-            .expect("unable to parse contract name");
-        QualifiedContractIdentifier::new(deployer, contract_name)
+        QualifiedContractIdentifier::new(deployer, self.name.clone().into())
     }
 }
 

@@ -1009,7 +1009,7 @@ mod tests {
     ) -> Result<(QualifiedContractIdentifier, ContractAST, Vec<Diagnostic>), String> {
         let contract = ClarityContract {
             code_source: ClarityCodeSource::ContractInMemory(snippet.to_string()),
-            name: name.unwrap_or("contract").to_string(),
+            name: name.unwrap_or("contract").parse().unwrap(),
             deployer: ContractDeployer::Transient,
             clarity_version: DEFAULT_CLARITY_VERSION,
             epoch: Epoch::Specific(DEFAULT_EPOCH),

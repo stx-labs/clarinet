@@ -412,7 +412,7 @@ pub fn update_deployment_costs(
                 TransactionSpecification::ContractPublish(tx) => {
                     let transaction_payload = TransactionPayload::SmartContract(
                         TransactionSmartContract {
-                            name: tx.contract_name.clone(),
+                            name: tx.contract_name.clone().into(),
                             code_body: StacksString::from_str(&tx.source).unwrap(),
                         },
                         publish_clarity_version(tx.clarity_version, epoch)
@@ -748,7 +748,7 @@ fn encode_transactions(
                         .map_err(|e| format!("{}: {e}", tx.contract_name))?;
 
                     let transaction = encode_contract_publish(
-                        &tx.contract_name,
+                        tx.contract_name.as_ref(),
                         &source,
                         clarity_version,
                         account,
@@ -767,7 +767,7 @@ fn encode_transactions(
                     let name = format!("Publish {}.{}", tx.expected_sender, tx.contract_name);
                     let check = TransactionCheck::ContractPublish(
                         tx.expected_sender.clone(),
-                        tx.contract_name.clone(),
+                        tx.contract_name.clone().into(),
                     );
                     TransactionTracker {
                         index,
@@ -1276,7 +1276,7 @@ mod tests {
             let sender = PrincipalData::parse_standard_principal(TEST_DEPLOYER).unwrap();
             let publish = |name: &str| {
                 TransactionSpecification::ContractPublish(ContractPublishSpecification {
-                    contract_name: ContractName::try_from(name).unwrap(),
+                    contract_name: name.parse().unwrap(),
                     expected_sender: sender.clone(),
                     location: "test.clar".into(),
                     source: "(define-read-only (get-value) u1)".into(),
@@ -1418,7 +1418,7 @@ mod tests {
                     epoch: Some(EpochSpec::Epoch2_0),
                     transactions: vec![TransactionSpecification::ContractPublish(
                         ContractPublishSpecification {
-                            contract_name: name,
+                            contract_name: name.as_str().parse().unwrap(),
                             expected_sender: PrincipalData::parse_standard_principal(
                                 &account.stx_address,
                             )
@@ -1481,7 +1481,7 @@ mod tests {
                 epoch: Some(EpochSpec::Epoch4_0),
                 transactions: vec![TransactionSpecification::ContractPublish(
                     ContractPublishSpecification {
-                        contract_name: ContractName::try_from("old-contract").unwrap(),
+                        contract_name: "old-contract".parse().unwrap(),
                         expected_sender: PrincipalData::parse_standard_principal(TEST_DEPLOYER)
                             .unwrap(),
                         location: "old-contract.clar".into(),
@@ -1700,7 +1700,7 @@ mod tests {
                 );
                 deployment.plan.batches[0].transactions.push(
                     TransactionSpecification::ContractPublish(ContractPublishSpecification {
-                        contract_name: ContractName::try_from("consumer").unwrap(),
+                        contract_name: "consumer".parse().unwrap(),
                         expected_sender: PrincipalData::parse_standard_principal(TEST_DEPLOYER)
                             .unwrap(),
                         location: "consumer.clar".into(),

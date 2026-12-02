@@ -1236,7 +1236,7 @@ pub fn main() {
             let contract = ClarityContract {
                 code_source: ClarityCodeSource::ContractInMemory(code_source),
                 deployer: ContractDeployer::Transient,
-                name: "transient".to_string(),
+                name: "transient".parse().expect("a deployable contract name"),
                 clarity_version: ClarityVersion::default_for_epoch(epoch),
                 epoch: clarity_repl::repl::Epoch::Specific(epoch),
                 skip_analysis: false,
@@ -2606,7 +2606,7 @@ mod tests {
                     "contracts/{}.clar",
                     name
                 ))),
-                name: name.to_string(),
+                name: name.parse().unwrap(),
                 deployer: ContractDeployer::DefaultDeployer,
                 clarity_version: ClarityVersion::Clarity2,
                 epoch: Epoch::Latest,
@@ -3103,7 +3103,7 @@ mod tests {
                 code_source: ClarityCodeSource::ContractOnDisk(PathBuf::from(
                     "contracts/special.clar",
                 )),
-                name: "special".to_string(),
+                name: "special".parse().unwrap(),
                 deployer: ContractDeployer::LabeledDeployer("wallet_1".to_string()),
                 clarity_version: ClarityVersion::Clarity3,
                 epoch: Epoch::Specific(StacksEpochId::Epoch25),
@@ -3329,7 +3329,7 @@ mod tests {
         let contract = ClarityContract {
             code_source: ClarityCodeSource::ContractInMemory(snippet.to_string()),
             deployer: ContractDeployer::Transient,
-            name: "transient".to_string(),
+            name: "transient".parse().unwrap(),
             clarity_version: ClarityVersion::default_for_epoch(epoch),
             epoch: clarity_repl::repl::Epoch::Specific(epoch),
             skip_analysis: false,

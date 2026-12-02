@@ -1335,7 +1335,7 @@ impl SDK {
 
             let contract = ClarityContract {
                 code_source: ClarityCodeSource::ContractInMemory(source),
-                name: name.to_string(),
+                name,
                 deployer: ContractDeployer::Address(args.sender.to_string()),
                 clarity_version,
                 epoch: Epoch::Specific(current_epoch),
