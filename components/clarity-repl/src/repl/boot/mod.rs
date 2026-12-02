@@ -412,7 +412,7 @@ pub static BOOT_CONTRACTS_DATA: LazyLock<BootContractsData> = LazyLock::new(|| {
             let boot_contract = ClarityContract {
                 code_source: ClarityCodeSource::ContractInMemory(code.to_string()),
                 deployer: ContractDeployer::Address(deployer.to_address()),
-                name: name.to_string(),
+                name: name.parse().expect("boot contract names are deployable"),
                 epoch: Epoch::Specific(epoch),
                 clarity_version,
                 skip_analysis: true,
@@ -471,7 +471,9 @@ pub fn get_boot_contracts_data_with_overrides(
             let boot_contract = ClarityContract {
                 code_source: ClarityCodeSource::ContractInMemory(source),
                 deployer: ContractDeployer::Address(deployer.to_address()),
-                name: contract_name.clone(),
+                name: contract_name
+                    .parse()
+                    .expect("boot contract names are deployable"),
                 epoch: Epoch::Specific(epoch),
                 clarity_version,
                 skip_analysis: true,
@@ -513,7 +515,7 @@ pub static SBTC_BOOT_CONTRACTS: LazyLock<SbtcBootContracts> = LazyLock::new(|| {
         let contract = ClarityContract {
             code_source: ClarityCodeSource::ContractInMemory(source.to_string()),
             deployer: ContractDeployer::Address(SBTC_MAINNET_ADDRESS.to_string()),
-            name: name.to_string(),
+            name: name.parse().expect("sBTC contract names are deployable"),
             epoch: Epoch::Specific(epoch),
             clarity_version,
             skip_analysis: true,

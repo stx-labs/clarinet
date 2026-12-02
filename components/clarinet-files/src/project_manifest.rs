@@ -8,6 +8,7 @@ use clarity::vm::diagnostic::{Diagnostic, Level};
 use clarity::vm::types::PrincipalData;
 use clarity::vm::ClarityVersion;
 use clarity_repl::repl::boot::BOOT_CONTRACTS_NAMES;
+use clarity_repl::repl::contract_name::DeployableContractName;
 use clarity_repl::repl::{ClarityCodeSource, ClarityContract, ContractDeployer};
 use clarity_repl::{analysis, repl};
 #[cfg(feature = "json_schema")]
@@ -319,6 +320,8 @@ impl ProjectManifest {
         config_contracts: &mut BTreeMap<String, ClarityContract>,
         contracts_settings: &mut HashMap<PathBuf, ClarityContractMetadata>,
     ) -> Result<(), String> {
+        let name: DeployableContractName = contract_name.parse()?;
+
         let code_source = match PathBuf::from_str(contract_path) {
             Ok(path) => ClarityCodeSource::ContractOnDisk(path),
             Err(e) => return Err(format!("unable to parse path {contract_path} ({e})")),
@@ -330,7 +333,7 @@ impl ProjectManifest {
         config_contracts.insert(
             contract_name.to_string(),
             ClarityContract {
-                name: contract_name.to_string(),
+                name,
                 deployer: deployer.clone(),
                 code_source,
                 clarity_version: parsed_clarity_version,

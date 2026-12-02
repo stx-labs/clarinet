@@ -17,7 +17,7 @@ use clarinet_files::{NetworkManifest, NetworkManifestFile, StacksNetwork};
 use clarinet_utils::DEFAULT_DEPLOYER_MNEMONIC as DEPLOYER_MNEMONIC;
 use clarity::codec::StacksMessageCodec;
 use clarity::vm::types::{PrincipalData, QualifiedContractIdentifier, StandardPrincipalData};
-use clarity::vm::{ClarityVersion, ContractName};
+use clarity::vm::ClarityVersion;
 use clarity_repl::repl::boot::SBTC_MAINNET_ADDRESS;
 use indoc::formatdoc;
 use mockito::{Mock, Server, ServerGuard};
@@ -76,7 +76,7 @@ fn requirement_publish(contract_name: &str) -> TransactionSpecification {
 
 fn contract_publish(contract_name: &str) -> TransactionSpecification {
     TransactionSpecification::ContractPublish(ContractPublishSpecification {
-        contract_name: ContractName::try_from(contract_name.to_string()).unwrap(),
+        contract_name: contract_name.parse().unwrap(),
         expected_sender: principal(DEPLOYER),
         location: format!("contracts/{contract_name}.clar").into(),
         source: CONTRACT_SOURCE.to_string(),

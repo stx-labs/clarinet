@@ -76,7 +76,7 @@ fn it_handles_clarity2_block_height_in_epoch3() {
     // block-height is a Clarity 1 & 2 keyword
     // in epoch 3.2, it should return the tenure-height
     let contract = ClarityContract {
-        name: "gbh".into(),
+        name: "gbh".parse().unwrap(),
         code_source: repl::ClarityCodeSource::ContractInMemory(
             "(define-read-only (get-block-height) block-height)".into(),
         ),
@@ -118,7 +118,7 @@ fn it_handles_clarity2_get_block_info_in_epoch2() {
         )"
     );
     let contract = ClarityContract {
-        name: "gbh".into(),
+        name: "gbh".parse().unwrap(),
         code_source: repl::ClarityCodeSource::ContractInMemory(contract.into()),
         deployer: repl::ContractDeployer::Address(deployer.into()),
         clarity_version: ClarityVersion::Clarity2,
@@ -166,7 +166,7 @@ fn it_handles_clarity2_get_block_info_in_epoch3() {
         )"
     );
     let contract = ClarityContract {
-        name: "gbh".into(),
+        name: "gbh".parse().unwrap(),
         code_source: repl::ClarityCodeSource::ContractInMemory(contract.into()),
         deployer: repl::ContractDeployer::Address(deployer.into()),
         clarity_version: ClarityVersion::Clarity2,
