@@ -1,5 +1,6 @@
 pub mod boot;
 pub mod clarity_values;
+pub mod contract_name;
 pub mod datastore;
 pub mod diagnostic;
 #[cfg(not(target_arch = "wasm32"))]
@@ -24,6 +25,7 @@ use clarinet_defaults::DEFAULT_EPOCH;
 use clarity::types::StacksEpochId;
 use clarity::vm::ClarityVersion;
 use clarity_types::types::{PrincipalData, QualifiedContractIdentifier, StandardPrincipalData};
+use contract_name::{DeployableContractName, InvalidContractName};
 pub use interpreter::ClarityInterpreter;
 use serde::ser::{SerializeMap, Serializer};
 use serde::{Deserialize, Serialize};
@@ -215,7 +217,7 @@ impl Display for Epoch {
 #[derive(Deserialize, Debug, Clone)]
 pub struct ClarityContract {
     pub code_source: ClarityCodeSource,
-    pub name: String,
+    pub name: DeployableContractName,
     pub deployer: ContractDeployer,
     pub clarity_version: ClarityVersion,
     pub epoch: Epoch,
@@ -278,6 +280,15 @@ impl ClarityContract {
         }
     }
 
+    /// The name this contract is published under. A contract identifier
+    /// given as deployer carries its own.
+    pub fn published_name(&self) -> Result<DeployableContractName, InvalidContractName> {
+        match &self.deployer {
+            ContractDeployer::ContractIdentifier(id) => (&id.name).try_into(),
+            _ => Ok(self.name.clone()),
+        }
+    }
+
     pub fn expect_resolved_contract_identifier(
         &self,
         default_deployer: Option<&StandardPrincipalData>,
@@ -295,12 +306,7 @@ impl ClarityContract {
                 .clone(),
             _ => panic!("deployer expected to be resolved"),
         };
-        let contract_name = self
-            .name
-            .clone()
-            .try_into()
-            .expect("unable to parse contract name");
-        QualifiedContractIdentifier::new(deployer, contract_name)
+        QualifiedContractIdentifier::new(deployer, self.name.clone().into())
     }
 }
 

@@ -21,6 +21,7 @@ use comfy_table::Table;
 use serde::Serialize;
 use stacks_common::bounded_format;
 
+use super::contract_name::DeployableContractName;
 use super::diagnostic::output_diagnostic;
 use super::hooks::logger::LoggerHook;
 use super::hooks::perf::{CostField, PerfHook};
@@ -955,9 +956,17 @@ impl Session {
             return Err(ExecutionError::rejected(vec![diagnostic]));
         }
 
-        if current_epoch.rejects_transient_contracts()
-            && contract.name.as_str() == TRANSIENT_CONTRACT_NAME
-        {
+        // A publish under any other name can't be serialized, in any epoch.
+        let name = contract.published_name().map_err(|error| {
+            ExecutionError::rejected(vec![Diagnostic {
+                level: Level::Error,
+                message: BoundedErrorString::from_display(&error),
+                spans: vec![],
+                suggestion: None,
+            }])
+        })?;
+
+        if current_epoch.rejects_transient_contracts() && name.as_str() == TRANSIENT_CONTRACT_NAME {
             let diagnostic = Diagnostic {
                 level: Level::Error,
                 message: bounded_format!(
@@ -1109,9 +1118,16 @@ impl Session {
             post_conditions.remap_mainnet_boot_principals()
         };
 
-        // An unresolvable contract id never became a transaction at all.
+        // An unresolvable contract id never became a transaction at all, nor
+        // did a call to a name that can't be serialized.
         let contract_id = self
             .resolve_contract_id(&initial_tx_sender, contract)
+            .and_then(|contract_id| {
+                if kind == CallKind::Transaction {
+                    DeployableContractName::try_from(&contract_id.name)?;
+                }
+                Ok(contract_id)
+            })
             .map_err(|e| {
                 ExecutionError::rejected(vec![Diagnostic {
                     level: Level::Error,
@@ -1247,11 +1263,13 @@ impl Session {
             .map_err(Vec::from)
     }
 
-    fn next_snippet_contract_name(&self) -> String {
+    fn next_snippet_contract_name(&self) -> DeployableContractName {
         format!(
             "contract-{}",
             self.contracts.len() + self.unsaved_definition_snippets
         )
+        .parse()
+        .expect("snippet contract names are deployable")
     }
 
     fn record_snippet_result(
@@ -2332,7 +2350,7 @@ mod tests {
         // can not use ClarityContractBuilder to build an invalid contract
         let contract = ClarityContract {
             code_source: ClarityCodeSource::ContractInMemory(snippet.to_string()),
-            name: "should_error".to_string(),
+            name: "should_error".parse().unwrap(),
             deployer: ContractDeployer::Address("ST000000000000000000002AMW42H".into()),
             clarity_version: ClarityVersion::Clarity2,
             epoch: Epoch::Specific(StacksEpochId::Epoch2_05),
@@ -2732,6 +2750,132 @@ mod tests {
     }
 
     #[test]
+    fn contract_call_rejects_a_target_that_cannot_be_published() {
+        let sender = "ST1SJ3DTE5DN7X54YDH5D64R3BCB6A2AG2ZQ8YPD5";
+        // Unlike names carried in values, this limit predates epoch 4.1.
+        let mut session = Session::new_without_boot_contracts(SessionSettings {
+            epoch_id: Some(StacksEpochId::Epoch40),
+            ..SessionSettings::default()
+        });
+        let mut call = |name_len: usize| {
+            session
+                .call_contract_fn(
+                    &format!("{sender}.{}", "a".repeat(name_len)),
+                    "run",
+                    vec![],
+                    sender,
+                    false,
+                    false,
+                    CallKind::Transaction,
+                    PostConditionCheck::Unchecked,
+                )
+                .unwrap_err()
+        };
+        // A call to a missing contract is mined and fails.
+        assert!(call(40).inclusion.is_included());
+        let error = call(41);
+        assert!(!error.inclusion.is_included());
+        let message = &error.diagnostics[0].diagnostic.message;
+        assert!(
+            message.contains("is 41 bytes long, the limit is 40"),
+            "{message}"
+        );
+        assert_eq!(session.get_nonce(&principal(sender)).unwrap(), 1);
+    }
+
+    #[test]
+    fn contract_call_gates_argument_name_length_at_epoch_41() {
+        let sender = "ST1SJ3DTE5DN7X54YDH5D64R3BCB6A2AG2ZQ8YPD5";
+        let addr = principal(sender);
+        for epoch in [StacksEpochId::Epoch40, StacksEpochId::Epoch41] {
+            let mut session = Session::new_without_boot_contracts(SessionSettings {
+                epoch_id: Some(epoch),
+                ..SessionSettings::default()
+            });
+            let contract = ClarityContractBuilder::new()
+                .name("echo")
+                .deployer(sender)
+                .code_source("(define-public (echo (who (optional principal))) (ok who))".into())
+                .epoch(epoch)
+                .clarity_version(ClarityVersion::default_for_epoch(epoch))
+                .build();
+            session
+                .deploy_contract(&contract, false, None, PostConditionCheck::Unchecked)
+                .unwrap();
+
+            for name_len in [40, 41] {
+                let nonce = session.get_nonce(&addr).unwrap();
+                let who =
+                    PrincipalData::parse(&format!("{sender}.{}", "a".repeat(name_len))).unwrap();
+                // Nested, like the node's check.
+                let arg = Value::some(Value::Principal(who)).unwrap();
+                let result = session.call_contract_fn(
+                    &format!("{sender}.echo"),
+                    "echo",
+                    vec![arg],
+                    sender,
+                    false,
+                    false,
+                    CallKind::Transaction,
+                    PostConditionCheck::Unchecked,
+                );
+                if epoch == StacksEpochId::Epoch41 && name_len == 41 {
+                    let error = result.unwrap_err();
+                    assert!(!error.inclusion.is_included());
+                    assert!(error.diagnostics[0].diagnostic.message.contains(
+                        "Contract call argument contains a contract name longer than 40"
+                    ));
+                    assert_eq!(session.get_nonce(&addr).unwrap(), nonce);
+                } else {
+                    result.unwrap();
+                    assert_eq!(session.get_nonce(&addr).unwrap(), nonce + 1);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn deploy_rejects_an_identifier_deployer_that_cannot_be_published() {
+        let deployer = "ST1SJ3DTE5DN7X54YDH5D64R3BCB6A2AG2ZQ8YPD5";
+        // Unlike names carried in values, this limit predates epoch 4.1.
+        let epoch = StacksEpochId::Epoch40;
+        let mut session = Session::new_without_boot_contracts(SessionSettings {
+            epoch_id: Some(epoch),
+            ..SessionSettings::default()
+        });
+        let mut contract = ClarityContractBuilder::new()
+            .name(&"a".repeat(40))
+            .deployer(deployer)
+            .epoch(epoch)
+            .clarity_version(ClarityVersion::default_for_epoch(epoch))
+            .build();
+        let mut deploy = |contract: &ClarityContract| {
+            session.deploy_contract_with_inclusion(
+                contract,
+                false,
+                None,
+                PostConditionCheck::Unchecked,
+                None,
+            )
+        };
+        deploy(&contract).unwrap();
+
+        // The identifier's name is the one published, and it is not typed.
+        contract.deployer = ContractDeployer::ContractIdentifier(
+            QualifiedContractIdentifier::parse(&format!("{deployer}.{}", "a".repeat(41))).unwrap(),
+        );
+        let error = deploy(&contract).unwrap_err();
+        assert!(!error.inclusion.is_included());
+        let message = &error.diagnostics[0].diagnostic.message;
+        assert!(
+            message.contains("is 41 bytes long, the limit is 40"),
+            "{message}"
+        );
+        // Only the first deploy was charged.
+        assert_eq!(session.get_nonce(&principal(deployer)).unwrap(), 1);
+    }
+
+    #[test]
     fn an_underfunded_native_stx_transfer_is_rejected_without_a_nonce() {
         let mut session = Session::new(SessionSettings::default());
         let sender = "ST1SJ3DTE5DN7X54YDH5D64R3BCB6A2AG2ZQ8YPD5";
@@ -3111,7 +3255,7 @@ mod tests {
 
         let contract = ClarityContract {
             code_source: ClarityCodeSource::ContractInMemory(snippet.to_string()),
-            name: "contract".to_string(),
+            name: "contract".parse().unwrap(),
             deployer: ContractDeployer::Address("ST000000000000000000002AMW42H".into()),
             clarity_version: ClarityVersion::Clarity2,
             epoch: Epoch::Specific(StacksEpochId::Epoch25),

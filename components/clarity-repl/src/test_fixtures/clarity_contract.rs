@@ -20,7 +20,7 @@ impl ClarityContract {
 
         Self {
             code_source: ClarityCodeSource::ContractInMemory(snippet.to_owned()),
-            name: "contract".into(),
+            name: "contract".parse().unwrap(),
             deployer: ContractDeployer::DefaultDeployer,
             clarity_version: DEFAULT_CLARITY_VERSION,
             epoch: Epoch::Specific(DEFAULT_EPOCH),
@@ -52,7 +52,7 @@ impl ClarityContractBuilder {
     }
 
     pub fn name(mut self, name: &str) -> Self {
-        name.clone_into(&mut self.contract.name);
+        self.contract.name = name.parse().unwrap();
         self
     }
 

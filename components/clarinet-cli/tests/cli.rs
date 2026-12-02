@@ -262,6 +262,62 @@ fn test_contract_new() {
 }
 
 #[test]
+fn test_contract_names_must_be_deployable() {
+    let project_name = "test_contract_names";
+    let temp_dir = create_new_project(project_name);
+    let project_path = temp_dir.path().join(project_name);
+    let clarinet = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_clarinet"))
+            .args(args)
+            .current_dir(&project_path)
+            .output()
+            .unwrap()
+    };
+    let too_long = "a".repeat(41);
+
+    let output = clarinet(&["contract", "new", &too_long]);
+    assert!(!output.status.success());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("is 41 bytes long, the limit is 40"),
+        "{stderr}"
+    );
+    assert!(!project_path
+        .join(format!("contracts/{too_long}.clar"))
+        .exists());
+    assert!(clarinet(&["contract", "new", &"a".repeat(40)])
+        .status
+        .success());
+    assert!(clarinet(&["check"]).status.success());
+
+    // A name added by hand is caught when the manifest loads.
+    fs::write(project_path.join(format!("contracts/{too_long}.clar")), "").unwrap();
+    append_to_manifest(
+        &project_path,
+        &format!("[contracts.{too_long}]\npath = \"contracts/{too_long}.clar\"\n"),
+    );
+    let output = clarinet(&["check"]);
+    assert!(!output.status.success());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("is 41 bytes long"), "{stderr}");
+
+    // `contract rm` still works, so the project can be repaired.
+    assert!(clarinet(&["contract", "rm", &too_long, "--force"])
+        .status
+        .success());
+    assert!(clarinet(&["check"]).status.success());
+
+    // A manifest that doesn't parse stops it before any file is deleted.
+    let kept = "a".repeat(40);
+    append_to_manifest(&project_path, "[contracts\n");
+    let output = clarinet(&["contract", "rm", &kept, "--force"]);
+    assert!(!output.status.success());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("Failed to parse manifest file"), "{stderr}");
+    assert!(project_path.join(format!("contracts/{kept}.clar")).exists());
+}
+
+#[test]
 fn test_requirement_add() {
     let project_name = "test_requirement_add";
     let temp_dir = create_new_project(project_name);

@@ -1016,9 +1016,14 @@ pub fn main() {
                 }
             }
             Contracts::RemoveContract(cmd) => {
-                let manifest = load_manifest_or_exit(cmd.manifest_path, true);
+                // Parsed but not validated, so a contract the manifest rejects can
+                // still be removed.
+                let manifest_location = get_manifest_location_or_exit(cmd.manifest_path);
+                if load_manifest(&manifest_location).is_none() {
+                    std::process::exit(1);
+                }
                 let contract_name = cmd.name.clone();
-                let changes = generate::get_changes_for_rm_contract(manifest.location, cmd.name)
+                let changes = generate::get_changes_for_rm_contract(manifest_location, cmd.name)
                     .unwrap_or_else(|message| {
                         eprintln!("{}", format_err!(message));
                         std::process::exit(1);
@@ -1231,7 +1236,7 @@ pub fn main() {
             let contract = ClarityContract {
                 code_source: ClarityCodeSource::ContractInMemory(code_source),
                 deployer: ContractDeployer::Transient,
-                name: "transient".to_string(),
+                name: "transient".parse().expect("a deployable contract name"),
                 clarity_version: ClarityVersion::default_for_epoch(epoch),
                 epoch: clarity_repl::repl::Epoch::Specific(epoch),
                 skip_analysis: false,
@@ -1765,7 +1770,7 @@ pub fn load_manifest_or_exit(
     let manifest_location = get_manifest_location_or_exit(path);
     ProjectManifest::from_location(&manifest_location, allow_remote_data_fetching).unwrap_or_else(
         |message| {
-            eprintln!("{} syntax errors in Clarinet.toml", red!("error:"));
+            eprintln!("{} invalid Clarinet.toml", red!("error:"));
             eprintln!("{message}");
             process::exit(1);
         },
@@ -1777,7 +1782,7 @@ fn load_manifest_or_warn(path: Option<String>) -> Option<ProjectManifest> {
 
     ProjectManifest::from_location(&manifest_location, true)
         .inspect_err(|message| {
-            eprintln!("{} syntax errors in Clarinet.toml", red!("error:"));
+            eprintln!("{} invalid Clarinet.toml", red!("error:"));
             eprintln!("{message}");
             process::exit(1);
         })
@@ -2601,7 +2606,7 @@ mod tests {
                     "contracts/{}.clar",
                     name
                 ))),
-                name: name.to_string(),
+                name: name.parse().unwrap(),
                 deployer: ContractDeployer::DefaultDeployer,
                 clarity_version: ClarityVersion::Clarity2,
                 epoch: Epoch::Latest,
@@ -3098,7 +3103,7 @@ mod tests {
                 code_source: ClarityCodeSource::ContractOnDisk(PathBuf::from(
                     "contracts/special.clar",
                 )),
-                name: "special".to_string(),
+                name: "special".parse().unwrap(),
                 deployer: ContractDeployer::LabeledDeployer("wallet_1".to_string()),
                 clarity_version: ClarityVersion::Clarity3,
                 epoch: Epoch::Specific(StacksEpochId::Epoch25),
@@ -3324,7 +3329,7 @@ mod tests {
         let contract = ClarityContract {
             code_source: ClarityCodeSource::ContractInMemory(snippet.to_string()),
             deployer: ContractDeployer::Transient,
-            name: "transient".to_string(),
+            name: "transient".parse().unwrap(),
             clarity_version: ClarityVersion::default_for_epoch(epoch),
             epoch: clarity_repl::repl::Epoch::Specific(epoch),
             skip_analysis: false,

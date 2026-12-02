@@ -55,7 +55,7 @@ fn init_session() -> Session {
 
     let contract = ClarityContract {
         code_source: ClarityCodeSource::ContractInMemory(src),
-        name: "contract".into(),
+        name: "contract".parse().unwrap(),
         deployer: ContractDeployer::DefaultDeployer,
         clarity_version: DEFAULT_CLARITY_VERSION,
         epoch: Epoch::Specific(DEFAULT_EPOCH),

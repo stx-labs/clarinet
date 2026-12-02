@@ -9,9 +9,10 @@ use clarity::vm::analysis::ContractAnalysis;
 use clarity::vm::ast::ContractAST;
 use clarity::vm::diagnostic::Diagnostic;
 use clarity::vm::types::{PrincipalData, QualifiedContractIdentifier, StandardPrincipalData};
-use clarity::vm::{ClarityName, ClarityVersion, ContractName, Value};
+use clarity::vm::{ClarityName, ClarityVersion, Value};
 use clarity_repl::analysis::ast_dependency_detector::DependencySet;
 use clarity_repl::analysis::LintDiagnostic;
+use clarity_repl::repl::contract_name::DeployableContractName;
 use clarity_repl::repl::{clarity_version_from_u8, clarity_version_to_u8, Session};
 use clarity_repl::utils::{remove_env_simnet, Environment};
 use serde::{Deserialize, Serialize};
@@ -570,6 +571,8 @@ impl ContractCallSpecification {
                 specs.contract_id
             ));
         };
+        // A call to any other name can't be serialized.
+        DeployableContractName::try_from(&contract_id.name)?;
 
         let Ok(expected_sender) = PrincipalData::parse_standard_principal(&specs.expected_sender)
         else {
@@ -599,7 +602,7 @@ impl ContractCallSpecification {
 
 #[derive(Debug, PartialEq, Clone)]
 pub struct ContractPublishSpecification {
-    pub contract_name: ContractName,
+    pub contract_name: DeployableContractName,
     pub expected_sender: StandardPrincipalData,
     pub location: PathBuf,
     pub source: String,
@@ -614,12 +617,7 @@ impl ContractPublishSpecification {
         project_root_location: &Path,
         epoch: StacksEpochId,
     ) -> Result<ContractPublishSpecification, String> {
-        let Ok(contract_name) = ContractName::try_from(specs.contract_name.to_string()) else {
-            return Err(format!(
-                "unable to parse '{}' as a valid contract name",
-                specs.contract_name
-            ));
-        };
+        let contract_name: DeployableContractName = specs.contract_name.parse()?;
 
         let Ok(expected_sender) = PrincipalData::parse_standard_principal(&specs.expected_sender)
         else {
@@ -718,6 +716,8 @@ impl RequirementPublishSpecification {
                 specs.contract_id
             ));
         };
+        // Published on devnet under the same name.
+        DeployableContractName::try_from(&contract_id.name)?;
 
         let Ok(remap_sender) = PrincipalData::parse_standard_principal(&specs.remap_sender) else {
             return Err(format!(
@@ -764,6 +764,7 @@ impl EmulatedContractCallSpecification {
                 specs.contract_id
             ));
         };
+        DeployableContractName::try_from(&contract_id.name)?;
 
         let Ok(emulated_sender) = PrincipalData::parse_standard_principal(&specs.emulated_sender)
         else {
@@ -791,7 +792,7 @@ impl EmulatedContractCallSpecification {
 
 #[derive(Debug, PartialEq, Clone)]
 pub struct EmulatedContractPublishSpecification {
-    pub contract_name: ContractName,
+    pub contract_name: DeployableContractName,
     pub emulated_sender: StandardPrincipalData,
     pub source: String,
     pub clarity_version: ClarityVersion,
@@ -809,12 +810,7 @@ impl EmulatedContractPublishSpecification {
         source: Option<String>,
         epoch: StacksEpochId,
     ) -> Result<EmulatedContractPublishSpecification, String> {
-        let Ok(contract_name) = ContractName::try_from(specs.contract_name.to_string()) else {
-            return Err(format!(
-                "unable to parse '{}' as a valid contract name",
-                specs.contract_name
-            ));
-        };
+        let contract_name: DeployableContractName = specs.contract_name.parse()?;
 
         let Ok(emulated_sender) = PrincipalData::parse_standard_principal(&specs.emulated_sender)
         else {
@@ -1070,7 +1066,7 @@ impl DeploymentSpecification {
                                     });
 
                                     let spec = EmulatedContractPublishSpecification::from_specifications(spec, project_root, source, epoch)?;
-                                    let contract_id = QualifiedContractIdentifier::new(spec.emulated_sender.clone(), spec.contract_name.clone());
+                                    let contract_id = QualifiedContractIdentifier::new(spec.emulated_sender.clone(), spec.contract_name.clone().into());
                                     contracts.insert(contract_id, (spec.source.clone(), spec.location.clone()));
                                     TransactionSpecification::EmulatedContractPublish(spec)
                                 }
@@ -1139,7 +1135,7 @@ impl DeploymentSpecification {
                                         spec.source = stripped;
                                     }
 
-                                    let contract_id = QualifiedContractIdentifier::new(spec.expected_sender.clone(), spec.contract_name.clone());
+                                    let contract_id = QualifiedContractIdentifier::new(spec.expected_sender.clone(), spec.contract_name.clone().into());
                                     contracts.insert(contract_id, (spec.source.clone(), spec.location.clone()));
                                     TransactionSpecification::ContractPublish(spec)
                                 }
@@ -1668,6 +1664,78 @@ mod tests {
                 };
                 assert_eq!(version, expected, "{network:?} {epoch:?}");
             }
+        }
+    }
+
+    #[test]
+    fn plan_contract_names_must_be_deployable() {
+        let root = Path::new("/tmp");
+        let sender = "ST000000000000000000002AMW42H";
+        // Still a valid `ContractName`, so only the stricter type refuses it.
+        let name = "a".repeat(41);
+        let publish = ContractPublishSpecification::from_specifications(
+            &ContractPublishSpecificationFile {
+                contract_name: name.clone(),
+                expected_sender: sender.into(),
+                path: "contract.clar".into(),
+                clarity_version: None,
+                cost: 0,
+                anchor_block_only: None,
+            },
+            root,
+            StacksEpochId::Epoch40,
+        );
+        let emulated = EmulatedContractPublishSpecification::from_specifications(
+            &EmulatedContractPublishSpecificationFile {
+                contract_name: name.clone(),
+                emulated_sender: sender.into(),
+                path: "contract.clar".into(),
+                clarity_version: None,
+                remap_principals: None,
+            },
+            root,
+            Some("(define-public (run) (ok true))".into()),
+            StacksEpochId::Epoch40,
+        );
+        let requirement = RequirementPublishSpecification::from_specifications(
+            &RequirementPublishSpecificationFile {
+                contract_id: format!("{sender}.{name}"),
+                remap_sender: sender.into(),
+                remap_principals: None,
+                cost: 0,
+                path: "contract.clar".into(),
+                clarity_version: None,
+            },
+            root,
+            StacksEpochId::Epoch40,
+        );
+        let call = ContractCallSpecification::from_specifications(&ContractCallSpecificationFile {
+            contract_id: format!("{sender}.{name}"),
+            expected_sender: sender.into(),
+            method: "run".into(),
+            parameters: vec![],
+            cost: 0,
+            anchor_block_only: None,
+        });
+        let emulated_call = EmulatedContractCallSpecification::from_specifications(
+            &EmulatedContractCallSpecificationFile {
+                contract_id: format!("{sender}.{name}"),
+                emulated_sender: sender.into(),
+                method: "run".into(),
+                parameters: vec![],
+            },
+        );
+        for error in [
+            publish.unwrap_err(),
+            emulated.unwrap_err(),
+            requirement.unwrap_err(),
+            call.unwrap_err(),
+            emulated_call.unwrap_err(),
+        ] {
+            assert!(
+                error.contains("is 41 bytes long, the limit is 40"),
+                "{error}"
+            );
         }
     }
 

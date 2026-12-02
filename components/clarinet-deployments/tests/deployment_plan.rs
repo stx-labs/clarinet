@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use clarinet_deployments::types::*;
 use clarinet_files::StacksNetwork;
 use clarity::vm::types::QualifiedContractIdentifier;
-use clarity::vm::{ClarityName, ClarityVersion, ContractName};
+use clarity::vm::{ClarityName, ClarityVersion};
 
 fn get_test_txs() -> (TransactionSpecification, TransactionSpecification) {
     let contract_id =
@@ -14,7 +14,7 @@ fn get_test_txs() -> (TransactionSpecification, TransactionSpecification) {
 
     let contract_publish_tx =
         TransactionSpecification::EmulatedContractPublish(EmulatedContractPublishSpecification {
-            contract_name: ContractName::try_from("test".to_string()).unwrap(),
+            contract_name: "test".parse().unwrap(),
             emulated_sender: tx_sender.clone(),
             location: PathBuf::from("/contracts/test.clar"),
             source: "(ok true)".to_string(),

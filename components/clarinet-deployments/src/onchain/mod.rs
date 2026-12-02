@@ -24,6 +24,7 @@ use stacks_codec::transaction::{
 };
 use stacks_rpc_client::crypto::compute_stacks_address;
 use stacks_rpc_client::StacksRpc;
+use stacks_transactions::check_contract_names_supported_in_epoch;
 use strum::IntoEnumIterator;
 
 mod bitcoin_deployment;
@@ -164,7 +165,7 @@ fn sign_transaction_payload(
     let mut unsigned_tx_bytes = vec![];
     unsigned_tx
         .consensus_serialize(&mut unsigned_tx_bytes)
-        .expect("FATAL: invalid transaction");
+        .map_err(|e| format!("invalid transaction: {e}"))?;
 
     let mut signed_tx = unsigned_tx;
     let sighash = signed_tx.sign_begin();
@@ -301,16 +302,18 @@ fn public_network_epoch(
         return Ok(None);
     }
 
-    let has_publishes = deployment.plan.batches.iter().any(|batch| {
+    // The node validates these against its own epoch, not the plan's.
+    let has_epoch_checks = deployment.plan.batches.iter().any(|batch| {
         batch.transactions.iter().any(|tx| {
             matches!(
                 tx,
                 TransactionSpecification::ContractPublish(_)
                     | TransactionSpecification::RequirementPublish(_)
+                    | TransactionSpecification::StxTransfer(_)
             )
         })
     });
-    if has_publishes {
+    if has_epoch_checks {
         stacks_rpc
             .get_pox_info()
             .map(|pox| Some(pox.current_epoch))
@@ -413,7 +416,7 @@ pub fn update_deployment_costs(
                 TransactionSpecification::ContractPublish(tx) => {
                     let transaction_payload = TransactionPayload::SmartContract(
                         TransactionSmartContract {
-                            name: tx.contract_name.clone(),
+                            name: tx.contract_name.clone().into(),
                             code_body: StacksString::from_str(&tx.source).unwrap(),
                         },
                         publish_clarity_version(tx.clarity_version, epoch)
@@ -524,7 +527,7 @@ fn encode_transactions(
         None => public_network_epoch(deployment, stacks_rpc)?,
     };
 
-    // Preflight all publishes before reading nonces, signing, or sending BTC.
+    // Preflight publishes and transfers before reading nonces, signing, or sending BTC.
     let mut published_requirements = VecDeque::new();
     for batch in &deployment.plan.batches {
         if let (Some(config), Some(epoch)) = (devnet, batch.epoch) {
@@ -553,6 +556,16 @@ fn encode_transactions(
                             .map_err(|e| format!("requirement {}: {e}", tx.contract_id))?;
                     }
                     published_requirements.push_back(published);
+                }
+                // The codec still writes contract names of up to 128 bytes in values.
+                TransactionSpecification::StxTransfer(tx) => {
+                    let payload = TransactionPayload::TokenTransfer(
+                        tx.recipient.clone(),
+                        tx.mstx_amount,
+                        TokenTransferMemo(tx.memo),
+                    );
+                    check_contract_names_supported_in_epoch(&payload, &[], epoch)
+                        .map_err(|e| format!("STX transfer to {}: {e}", tx.recipient))?;
                 }
                 _ => {}
             }
@@ -751,7 +764,7 @@ fn encode_transactions(
                     let name = format!("Publish {}.{}", tx.expected_sender, tx.contract_name);
                     let check = TransactionCheck::ContractPublish(
                         tx.expected_sender.clone(),
-                        tx.contract_name.clone(),
+                        tx.contract_name.clone().into(),
                     );
                     TransactionTracker {
                         index,
@@ -1260,7 +1273,7 @@ mod tests {
             let sender = PrincipalData::parse_standard_principal(TEST_DEPLOYER).unwrap();
             let publish = |name: &str| {
                 TransactionSpecification::ContractPublish(ContractPublishSpecification {
-                    contract_name: ContractName::try_from(name).unwrap(),
+                    contract_name: name.parse().unwrap(),
                     expected_sender: sender.clone(),
                     location: "test.clar".into(),
                     source: "(define-read-only (get-value) u1)".into(),
@@ -1402,7 +1415,7 @@ mod tests {
                     epoch: Some(EpochSpec::Epoch2_0),
                     transactions: vec![TransactionSpecification::ContractPublish(
                         ContractPublishSpecification {
-                            contract_name: name,
+                            contract_name: (&name).try_into().unwrap(),
                             expected_sender: PrincipalData::parse_standard_principal(
                                 &account.stx_address,
                             )
@@ -1465,7 +1478,7 @@ mod tests {
                 epoch: Some(EpochSpec::Epoch4_0),
                 transactions: vec![TransactionSpecification::ContractPublish(
                     ContractPublishSpecification {
-                        contract_name: ContractName::try_from("old-contract").unwrap(),
+                        contract_name: "old-contract".parse().unwrap(),
                         expected_sender: PrincipalData::parse_standard_principal(TEST_DEPLOYER)
                             .unwrap(),
                         location: "old-contract.clar".into(),
@@ -1488,6 +1501,82 @@ mod tests {
         assert!(error.contains("old-contract"), "{error}");
         assert!(error.contains("Clarity 6"), "{error}");
         nonce.assert();
+    }
+
+    #[test]
+    fn rejects_contract_names_the_node_would_refuse_before_broadcast() {
+        let manifest = test_network_manifest();
+        let sender = PrincipalData::parse_standard_principal(TEST_DEPLOYER).unwrap();
+        // The batch is planned for 4.0; the node's epoch is what counts.
+        let encode = |live_epoch, transaction, nonce_reads| {
+            let mut server = mockito::Server::new();
+            mock_node(&mut server, live_epoch);
+            let nonce = server
+                .mock("GET", mockito::Matcher::Regex("/v2/accounts/.*".into()))
+                .with_header("content-type", "application/json")
+                .with_body(r#"{"balance":"0","nonce":0,"balance_proof":"","nonce_proof":""}"#)
+                .expect(nonce_reads)
+                .create();
+            let mut deployment = deployment_with_remaps(StacksNetwork::Testnet, None);
+            deployment
+                .plan
+                .batches
+                .push(TransactionsBatchSpecification {
+                    id: 0,
+                    epoch: Some(EpochSpec::Epoch4_0),
+                    transactions: vec![transaction],
+                });
+            let (events, _) = std::sync::mpsc::channel();
+            let result = encode_transactions(
+                &deployment,
+                &manifest,
+                &StacksRpc::new(&server.url()),
+                "http://localhost:18443",
+                &events,
+            );
+            nonce.assert();
+            result.map(|_| ())
+        };
+        let transfer =
+            TransactionSpecification::StxTransfer(crate::types::StxTransferSpecification {
+                expected_sender: sender.clone(),
+                recipient: PrincipalData::parse(&format!("{TEST_DEPLOYER}.{}", "a".repeat(41)))
+                    .unwrap(),
+                mstx_amount: 1,
+                memo: [0; 34],
+                cost: 0,
+                anchor_block_only: true,
+            });
+        // Names carried in values are only limited from epoch 4.1.
+        encode(StacksEpochId::Epoch40, transfer.clone(), 1).unwrap();
+        let error = encode(StacksEpochId::Epoch41, transfer, 0).unwrap_err();
+        assert!(
+            error.contains("Token transfer recipient contains a contract name longer than 40"),
+            "{error}"
+        );
+
+        let call = |target_len: usize, parameters: Vec<String>| {
+            TransactionSpecification::ContractCall(crate::types::ContractCallSpecification {
+                contract_id: QualifiedContractIdentifier::parse(&format!(
+                    "{TEST_DEPLOYER}.{}",
+                    "a".repeat(target_len)
+                ))
+                .unwrap(),
+                expected_sender: sender.clone(),
+                method: "get-value".try_into().unwrap(),
+                parameters,
+                cost: 0,
+                anchor_block_only: true,
+            })
+        };
+        // Built here, past the plan loader that refuses such a target: encoding fails, not panics.
+        let error = encode(StacksEpochId::Epoch40, call(41, vec![]), 1).unwrap_err();
+        assert!(error.contains("unable to encode contract_call"), "{error}");
+
+        // An argument can't carry such a name: the parser refuses the literal.
+        let argument = format!("'{TEST_DEPLOYER}.{}", "a".repeat(41));
+        let error = encode(StacksEpochId::Epoch41, call(40, vec![argument]), 1).unwrap_err();
+        assert!(error.contains("invalid"), "{error}");
     }
 
     fn requirement_deployment(
@@ -1522,7 +1611,7 @@ mod tests {
         (deployment, manifest)
     }
 
-    fn mock_epoch_41_node(server: &mut mockito::Server) {
+    fn mock_node(server: &mut mockito::Server, epoch: StacksEpochId) {
         server
             .mock("GET", "/v2/info")
             .with_header("content-type", "application/json")
@@ -1531,7 +1620,7 @@ mod tests {
         server
             .mock("GET", "/v2/pox")
             .with_header("content-type", "application/json")
-            .with_body(pox_response(StacksEpochId::Epoch41).to_string())
+            .with_body(pox_response(epoch).to_string())
             .create();
     }
 
@@ -1540,7 +1629,7 @@ mod tests {
         for network in [StacksNetwork::Testnet, StacksNetwork::Devnet] {
             for (status, expected_error) in [(404, "Clarity 6"), (500, "unable to check whether")] {
                 let mut server = mockito::Server::new();
-                mock_epoch_41_node(&mut server);
+                mock_node(&mut server, StacksEpochId::Epoch41);
                 let (mut deployment, manifest) =
                     requirement_deployment(network.clone(), ClarityVersion::Clarity6);
                 deployment.plan.batches[0].transactions.insert(
@@ -1598,14 +1687,14 @@ mod tests {
                 (false, ClarityVersion::Clarity7),
             ] {
                 let mut server = mockito::Server::new();
-                mock_epoch_41_node(&mut server);
+                mock_node(&mut server, StacksEpochId::Epoch41);
                 let (mut deployment, manifest) = requirement_deployment(network.clone(), version);
                 let source = format!(
                     "(define-read-only (get-value) (contract-call? '{SBTC_MAINNET_ADDRESS}.requirement get-value))"
                 );
                 deployment.plan.batches[0].transactions.push(
                     TransactionSpecification::ContractPublish(ContractPublishSpecification {
-                        contract_name: ContractName::try_from("consumer").unwrap(),
+                        contract_name: "consumer".parse().unwrap(),
                         expected_sender: PrincipalData::parse_standard_principal(TEST_DEPLOYER)
                             .unwrap(),
                         location: "consumer.clar".into(),

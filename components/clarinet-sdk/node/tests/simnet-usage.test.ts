@@ -501,6 +501,8 @@ describe("simnet can read contracts data vars and maps", () => {
     expect(simnet.getMapEntry("counter", "participants", key)).toStrictEqual(Cl.none());
     expect(simnet.getMapEntry("counter", "missing-map", key)).toStrictEqual(Cl.none());
     expect(simnet.getMapEntry("missing-contract", "participants", key)).toStrictEqual(Cl.none());
+    const unpublishable = `${address1}.${"a".repeat(41)}`;
+    expect(simnet.getMapEntry(unpublishable, "participants", key)).toStrictEqual(Cl.none());
 
     simnet.deployContract(
       "deleted-entry",
@@ -535,6 +537,7 @@ describe("simnet can get contracts info and deploy contracts", () => {
 
     const noSource = simnet.getContractSource(`${deployerAddr}.not-counter`);
     expect(noSource).toBeUndefined();
+    expect(simnet.getContractSource(`${deployerAddr}.${"a".repeat(41)}`)).toBeUndefined();
   });
 
   it("can get contract ast", () => {
@@ -564,6 +567,30 @@ describe("simnet can get contracts info and deploy contracts", () => {
 
     const contractInterfaces = simnet.getContractsInterfaces();
     expect(contractInterfaces).toHaveLength(bootContractsAtEpoch40 + 6);
+  });
+
+  it("checks call arguments for overlong contract names before the function's access", () => {
+    simnet.setEpoch("4.1");
+    simnet.deployContract(
+      "names",
+      "(define-private (hidden (who principal)) who)",
+      null,
+      deployerAddr,
+    );
+    const overlong = Cl.contractPrincipal(deployerAddr, "a".repeat(41));
+
+    // Not "hidden is not a public function", which would charge a nonce.
+    expect(() => simnet.callPublicFn("names", "hidden", [overlong], address1)).toThrow(
+      "Contract call argument contains a contract name longer than 40 bytes",
+    );
+  });
+
+  it("refuses a contract name that cannot be published before mining a block", () => {
+    const height = simnet.blockHeight;
+    expect(() => simnet.deployContract("a".repeat(41), "(ok true)", null, deployerAddr)).toThrow(
+      "is 41 bytes long, the limit is 40",
+    );
+    expect(simnet.blockHeight).toBe(height);
   });
 
   it("can deploy contracts", () => {
