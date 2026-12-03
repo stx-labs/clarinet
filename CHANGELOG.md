@@ -1,3 +1,23 @@
+# [4.2.0](https://github.com/stx-labs/clarinet/compare/v4.1.0...v4.2.0) (2026-12-03)
+
+### New Features
+
+*  Add `clarinet docs` command (#2693) (70a3551e)
+
+### Bug Fixes
+
+*  Enforce the 40-byte contract name limit (#2702) (301211df)
+*  Migrate off deprecated Hiro API endpoints (#2697) (ea1d82e6)
+
+### Refactors
+
+*  Remove telemetry (#2692) (131003e1)
+
+### Chores
+
+*  Deprecate versioned deploys in epoch 4.1 (#2690) (c4041aef)
+*  Upgrade stacks-core, toml and getrandom (#2694) (5fe628c7)
+
 # [4.1.0](https://github.com/stx-labs/clarinet/compare/v4.0.0...v4.1.0) (2026-11-25)
 
 ### New Features
