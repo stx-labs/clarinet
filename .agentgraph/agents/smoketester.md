@@ -1,4 +1,6 @@
 ---
+harness: claude
+model: claude-sonnet-5-5
 tools: [read, edit, write, bash, grep, glob]
 returns: []
 ---
