@@ -1,0 +1,13 @@
+toolchain: |
+  set -eu
+  rustup target add wasm32-unknown-unknown
+  rustup component add clippy
+  cargo install --locked wasm-pack
+  # Keep this version aligned with wasm-bindgen in Cargo.lock on dependency bumps.
+  cargo install --locked wasm-bindgen-cli --version 0.2.130
+  npm install --prefix /cache/clarinet-tools pnpm@12.15.0
+setup: sh "$AGENTGRAPH_DIR/scripts/setup.sh"
+limits:
+  minutes: 30
+  usd-per-run: 20
+  parallel: 1
