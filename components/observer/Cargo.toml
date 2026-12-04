@@ -17,14 +17,9 @@ reqwest = { workspace = true, features = ["blocking"] }
 tokio = { workspace = true }
 
 clarity = { workspace = true, default-features = false, features = ["slog_json"] }
-libsigner = { workspace = true, optional = true }
-stackslib = { workspace = true }
+stacks-codec = { workspace = true }
 
 hiro-system-kit = { path = "../hiro-system-kit", features = ["log"] }
-
-[features]
-default = []
-stacks-signers = ["dep:libsigner"]
 
 [dev-dependencies]
 mockito = { workspace = true }

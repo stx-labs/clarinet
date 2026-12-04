@@ -2,6 +2,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::Path;
 
+use clarity::boot_util::boot_code_id;
 use clarity::vm::contexts::{ContractContext, ExecutionState, InvocationContext, OwnedEnvironment};
 use clarity::vm::costs::ExecutionCost;
 use clarity::vm::database::MemoryBackingStore;
@@ -11,6 +12,7 @@ use clarity::vm::types::{
     StandardPrincipalData, TypeSignature,
 };
 use clarity::vm::{ast, ClarityVersion, ContractName};
+use clarity_repl::repl::boot::BOOT_CODE_TESTNET;
 use clarity_static_cost::static_cost::{
     build_cost_analysis_tree, static_cost_from_ast, static_cost_tree_from_ast, AnalysisContext,
     CostAnalysisNode, CostExprNode, CostWarning, CostWarningKind, StaticCostConfig,
@@ -21,11 +23,14 @@ use indoc::indoc;
 #[cfg(test)]
 use rstest::rstest;
 use stacks_common::types::StacksEpochId;
-#[cfg(test)]
-use stackslib::chainstate::stacks::boot::{
-    BOOT_CODE_COSTS, BOOT_CODE_COSTS_4, BOOT_CODE_COST_VOTING_TESTNET,
-};
-use stackslib::util_lib::boot::boot_code_id;
+
+/// The testnet source of a boot contract.
+fn boot_code(name: &str) -> &'static str {
+    BOOT_CODE_TESTNET
+        .iter()
+        .find_map(|(contract, source)| (*contract == name).then_some(*source))
+        .unwrap_or_else(|| panic!("no boot contract named {name}"))
+}
 
 /// Execute a closure with an ExecutionState and InvocationContext for cost analysis.
 /// Useful for static cost analysis tests that don't require a fully deployed
@@ -475,7 +480,7 @@ fn run_cost_analysis_test(
             .initialize_versioned_contract(
                 costs_contract_id,
                 clarity_version,
-                BOOT_CODE_COSTS,
+                boot_code("costs"),
                 None,
             )
             .expect("Failed to initialize costs contract");
@@ -485,7 +490,7 @@ fn run_cost_analysis_test(
             .initialize_versioned_contract(
                 costs_4_contract_id,
                 clarity_version,
-                BOOT_CODE_COSTS_4,
+                boot_code("costs-4"),
                 None,
             )
             .expect("Failed to initialize costs-4 contract");
@@ -495,7 +500,7 @@ fn run_cost_analysis_test(
             .initialize_versioned_contract(
                 cost_voting_contract_id,
                 clarity_version,
-                &BOOT_CODE_COST_VOTING_TESTNET.to_string(),
+                boot_code("cost-voting"),
                 None,
             )
             .expect("Failed to initialize cost-voting contract");
@@ -1261,7 +1266,7 @@ fn test_contract_call_includes_callee_cost() {
             .initialize_versioned_contract(
                 costs_contract_id,
                 clarity_version,
-                BOOT_CODE_COSTS,
+                boot_code("costs"),
                 None,
             )
             .expect("Failed to initialize costs contract");
@@ -1269,7 +1274,7 @@ fn test_contract_call_includes_callee_cost() {
             .initialize_versioned_contract(
                 costs_4_contract_id,
                 clarity_version,
-                BOOT_CODE_COSTS_4,
+                boot_code("costs-4"),
                 None,
             )
             .expect("Failed to initialize costs-4 contract");
@@ -1277,7 +1282,7 @@ fn test_contract_call_includes_callee_cost() {
             .initialize_versioned_contract(
                 cost_voting_contract_id,
                 clarity_version,
-                &BOOT_CODE_COST_VOTING_TESTNET.to_string(),
+                boot_code("cost-voting"),
                 None,
             )
             .expect("Failed to initialize cost-voting contract");
@@ -1951,7 +1956,7 @@ fn test_trait_resolution_with_implementations() {
             .initialize_versioned_contract(
                 costs_contract_id,
                 clarity_version,
-                BOOT_CODE_COSTS,
+                boot_code("costs"),
                 None,
             )
             .expect("Failed to initialize costs contract");
@@ -1959,7 +1964,7 @@ fn test_trait_resolution_with_implementations() {
             .initialize_versioned_contract(
                 costs_4_contract_id,
                 clarity_version,
-                BOOT_CODE_COSTS_4,
+                boot_code("costs-4"),
                 None,
             )
             .expect("Failed to initialize costs-4 contract");
@@ -1967,7 +1972,7 @@ fn test_trait_resolution_with_implementations() {
             .initialize_versioned_contract(
                 cost_voting_contract_id,
                 clarity_version,
-                &BOOT_CODE_COST_VOTING_TESTNET.to_string(),
+                boot_code("cost-voting"),
                 None,
             )
             .expect("Failed to initialize cost-voting contract");
@@ -2130,7 +2135,7 @@ fn test_trait_resolution_skips_failing_implementation() {
             .initialize_versioned_contract(
                 costs_contract_id,
                 clarity_version,
-                BOOT_CODE_COSTS,
+                boot_code("costs"),
                 None,
             )
             .expect("Failed to initialize costs contract");
@@ -2138,7 +2143,7 @@ fn test_trait_resolution_skips_failing_implementation() {
             .initialize_versioned_contract(
                 costs_4_contract_id,
                 clarity_version,
-                BOOT_CODE_COSTS_4,
+                boot_code("costs-4"),
                 None,
             )
             .expect("Failed to initialize costs-4 contract");
@@ -2146,7 +2151,7 @@ fn test_trait_resolution_skips_failing_implementation() {
             .initialize_versioned_contract(
                 cost_voting_contract_id,
                 clarity_version,
-                &BOOT_CODE_COST_VOTING_TESTNET.to_string(),
+                boot_code("cost-voting"),
                 None,
             )
             .expect("Failed to initialize cost-voting contract");
@@ -2291,7 +2296,7 @@ fn test_static_cost_resolves_external_trait_implementations() {
             .initialize_versioned_contract(
                 costs_contract_id,
                 clarity_version,
-                BOOT_CODE_COSTS,
+                boot_code("costs"),
                 None,
             )
             .expect("Failed to initialize costs contract");
@@ -2299,7 +2304,7 @@ fn test_static_cost_resolves_external_trait_implementations() {
             .initialize_versioned_contract(
                 costs_4_contract_id,
                 clarity_version,
-                BOOT_CODE_COSTS_4,
+                boot_code("costs-4"),
                 None,
             )
             .expect("Failed to initialize costs-4 contract");
@@ -2307,7 +2312,7 @@ fn test_static_cost_resolves_external_trait_implementations() {
             .initialize_versioned_contract(
                 cost_voting_contract_id,
                 clarity_version,
-                &BOOT_CODE_COST_VOTING_TESTNET.to_string(),
+                boot_code("cost-voting"),
                 None,
             )
             .expect("Failed to initialize cost-voting contract");
@@ -2500,7 +2505,7 @@ fn test_static_cost_handles_mutual_trait_impl_cycle() {
             .initialize_versioned_contract(
                 costs_contract_id,
                 clarity_version,
-                BOOT_CODE_COSTS,
+                boot_code("costs"),
                 None,
             )
             .expect("Failed to initialize costs contract");
@@ -2508,7 +2513,7 @@ fn test_static_cost_handles_mutual_trait_impl_cycle() {
             .initialize_versioned_contract(
                 costs_4_contract_id,
                 clarity_version,
-                BOOT_CODE_COSTS_4,
+                boot_code("costs-4"),
                 None,
             )
             .expect("Failed to initialize costs-4 contract");
@@ -2516,7 +2521,7 @@ fn test_static_cost_handles_mutual_trait_impl_cycle() {
             .initialize_versioned_contract(
                 cost_voting_contract_id,
                 clarity_version,
-                &BOOT_CODE_COST_VOTING_TESTNET.to_string(),
+                boot_code("cost-voting"),
                 None,
             )
             .expect("Failed to initialize cost-voting contract");

@@ -2200,6 +2200,27 @@ mod tests {
 
     use super::*;
 
+    /// The part of stackslib's `ConfigFile` these tests read back. Like the node,
+    /// it rejects unknown fields.
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct StacksNodeConfigFile {
+        events_observer: Vec<EventObserverConfigFile>,
+    }
+
+    /// Mirrors stackslib's `EventObserverConfigFile`. Check it against the
+    /// original when bumping stacks-core.
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    #[expect(dead_code, reason = "the optional keys are only parsed")]
+    struct EventObserverConfigFile {
+        endpoint: String,
+        events_keys: Vec<String>,
+        timeout_ms: Option<u64>,
+        disable_retries: Option<bool>,
+        disable_contract_interface: Option<bool>,
+    }
+
     fn test_orchestrator() -> (tempfile::TempDir, DevnetOrchestrator) {
         test_orchestrator_with_devnet_settings("")
     }
@@ -2305,8 +2326,8 @@ mod tests {
         ];
 
         let serialized = serialize_stacks_node_event_observers(&observers);
-        let config = stackslib::config::ConfigFile::from_str(&serialized).unwrap();
-        let parsed = config.events_observer.unwrap();
+        let config: StacksNodeConfigFile = toml::from_str(&serialized).unwrap();
+        let parsed = config.events_observer;
 
         assert_eq!(parsed.len(), 2);
         for observer in observers {
@@ -2335,11 +2356,10 @@ mod tests {
             "devnet",
             &devnet_config,
         ));
-        let config = stackslib::config::ConfigFile::from_str(&serialized).unwrap();
-        // the node keeps its observers in a set, so compare them in a fixed order
+        let config: StacksNodeConfigFile = toml::from_str(&serialized).unwrap();
+        // order means nothing to the node, which keeps its observers in a set
         let mut parsed: Vec<_> = config
             .events_observer
-            .unwrap()
             .into_iter()
             .map(|observer| (observer.endpoint, observer.events_keys))
             .collect();

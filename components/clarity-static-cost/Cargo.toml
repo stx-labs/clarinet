@@ -19,7 +19,7 @@ clarity = { workspace = true, default-features = false, features = [
     "devtools",
     "testing",
 ] }
-stackslib = { workspace = true, default-features = false }
+clarity-repl = { path = "../clarity-repl", default-features = false }
 rstest = "0.29.0"
 indoc = { workspace = true }
 

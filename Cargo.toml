@@ -30,7 +30,6 @@ version = "4.2.0"
 # stacks-core git dependencies
 clarity = { git = "https://github.com/stacks-network/stacks-core.git", rev = "21abd39c3bc19c2f42fb96c4fb78826f244bda9d", package = "clarity", default-features = false }
 clarity-types = { git = "https://github.com/stacks-network/stacks-core.git", rev = "21abd39c3bc19c2f42fb96c4fb78826f244bda9d", package = "clarity-types" }
-libsigner = { git = "https://github.com/stacks-network/stacks-core.git", rev = "21abd39c3bc19c2f42fb96c4fb78826f244bda9d", package = "libsigner", default-features = false }
 pox-locking = { git = "https://github.com/stacks-network/stacks-core.git", rev = "21abd39c3bc19c2f42fb96c4fb78826f244bda9d", package = "pox-locking", default-features = false }
 stacks-codec = { git = "https://github.com/stacks-network/stacks-core.git", rev = "21abd39c3bc19c2f42fb96c4fb78826f244bda9d", package = "stacks-codec" }
 stacks-common = { git = "https://github.com/stacks-network/stacks-core.git", rev = "21abd39c3bc19c2f42fb96c4fb78826f244bda9d", package = "stacks-common", default-features = false }
@@ -95,7 +94,6 @@ web-sys = { version = "0.3.85" }
 # [patch.'https://github.com/stacks-network/stacks-core.git']
 # clarity = { path = "../stacks-core/clarity" }
 # clarity-types = { path = "../stacks-core/clarity-types" }
-# libsigner = { path = "../stacks-core/libsigner" }
 # stacks-common = { path = "../stacks-core/stacks-common" }
 # stackslib = { path = "../stacks-core/stackslib" }
 # pox-locking = { path = "../stacks-core/pox-locking" }
