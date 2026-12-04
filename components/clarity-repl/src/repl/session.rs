@@ -7,6 +7,7 @@ use std::rc::Rc;
 use clarity::codec::StacksMessageCodec;
 use clarity::types::StacksEpochId;
 use clarity::vm::ast::ContractAST;
+use clarity::vm::contexts::TRANSIENT_CONTRACT_NAME;
 use clarity::vm::diagnostic::{Diagnostic, Level};
 use clarity::vm::hooks::EvalHook;
 use clarity::vm::types::BoundedErrorString;
@@ -20,6 +21,7 @@ use comfy_table::Table;
 use serde::Serialize;
 use stacks_common::bounded_format;
 
+use super::contract_name::DeployableContractName;
 use super::diagnostic::output_diagnostic;
 use super::hooks::logger::LoggerHook;
 use super::hooks::perf::{CostField, PerfHook};
@@ -33,6 +35,8 @@ use crate::analysis::coverage::CoverageHook;
 use crate::analysis::LintDiagnostic;
 use crate::repl::boot;
 use crate::repl::clarity_values::value_to_string;
+#[cfg(not(target_arch = "wasm32"))]
+use crate::repl::docs;
 use crate::repl::hooks::tracer::TracerHook;
 use crate::repl::settings::{Account, LogPrintEvents};
 use crate::utils::serialize_event;
@@ -419,9 +423,16 @@ impl Session {
             "::help" => Ok(self.display_help()),
 
             #[cfg(not(target_arch = "wasm32"))]
-            cmd if cmd.starts_with("::functions") => Ok(self.display_functions()),
+            cmd if cmd.split_whitespace().next() == Some("::functions") => display_index(
+                cmd,
+                "::functions",
+                "Native functions",
+                docs::functions_index,
+            ),
             #[cfg(not(target_arch = "wasm32"))]
-            cmd if cmd.starts_with("::keywords") => Ok(self.keywords()),
+            cmd if cmd.split_whitespace().next() == Some("::keywords") => {
+                display_index(cmd, "::keywords", "Keywords", docs::keywords_index)
+            }
             #[cfg(not(target_arch = "wasm32"))]
             cmd if cmd.starts_with("::describe") => self.display_doc(cmd),
             #[cfg(not(target_arch = "wasm32"))]
@@ -931,13 +942,36 @@ impl Session {
             return Err(ExecutionError::rejected(vec![diagnostic]));
         }
 
-        if contract.clarity_version > ClarityVersion::default_for_epoch(contract.epoch.resolve()) {
+        if !super::is_deployable_clarity_version(contract.clarity_version, current_epoch) {
             let diagnostic = Diagnostic {
                 level: Level::Error,
                 message: bounded_format!(
                     "{} can not be used with {}",
                     contract.clarity_version,
                     contract.epoch
+                ),
+                spans: vec![],
+                suggestion: None,
+            };
+            return Err(ExecutionError::rejected(vec![diagnostic]));
+        }
+
+        // A publish under any other name can't be serialized, in any epoch.
+        let name = contract.published_name().map_err(|error| {
+            ExecutionError::rejected(vec![Diagnostic {
+                level: Level::Error,
+                message: BoundedErrorString::from_display(&error),
+                spans: vec![],
+                suggestion: None,
+            }])
+        })?;
+
+        if current_epoch.rejects_transient_contracts() && name.as_str() == TRANSIENT_CONTRACT_NAME {
+            let diagnostic = Diagnostic {
+                level: Level::Error,
+                message: bounded_format!(
+                    "Transient contract not supported in Epoch {}",
+                    current_epoch
                 ),
                 spans: vec![],
                 suggestion: None,
@@ -1084,9 +1118,16 @@ impl Session {
             post_conditions.remap_mainnet_boot_principals()
         };
 
-        // An unresolvable contract id never became a transaction at all.
+        // An unresolvable contract id never became a transaction at all, nor
+        // did a call to a name that can't be serialized.
         let contract_id = self
             .resolve_contract_id(&initial_tx_sender, contract)
+            .and_then(|contract_id| {
+                if kind == CallKind::Transaction {
+                    DeployableContractName::try_from(&contract_id.name)?;
+                }
+                Ok(contract_id)
+            })
             .map_err(|e| {
                 ExecutionError::rejected(vec![Diagnostic {
                     level: Level::Error,
@@ -1222,11 +1263,13 @@ impl Session {
             .map_err(Vec::from)
     }
 
-    fn next_snippet_contract_name(&self) -> String {
+    fn next_snippet_contract_name(&self) -> DeployableContractName {
         format!(
             "contract-{}",
             self.contracts.len() + self.unsaved_definition_snippets
         )
+        .parse()
+        .expect("snippet contract names are deployable")
     }
 
     fn record_snippet_result(
@@ -1259,12 +1302,12 @@ impl Session {
         #[cfg(not(target_arch = "wasm32"))]
         output.push(format!(
             "{}",
-            "::functions\t\t\t\tDisplay all the native functions available in clarity".yellow()
+            "::functions [version|all]\t\tDisplay the native functions available in a Clarity version".yellow()
         ));
         #[cfg(not(target_arch = "wasm32"))]
         output.push(format!(
             "{}",
-            "::keywords\t\t\t\tDisplay all the native keywords available in clarity".yellow()
+            "::keywords [version|all]\t\tDisplay the native keywords available in a Clarity version".yellow()
         ));
         #[cfg(not(target_arch = "wasm32"))]
         output.push(format!(
@@ -1558,7 +1601,7 @@ impl Session {
         let epoch = match cmd.split_once(' ').and_then(|(_, epoch)| super::epoch_from_str(epoch)) {
             Some(epoch) => epoch,
             None => {
-                return Err("Usage: ::set_epoch 2.0 | 2.05 | 2.1 | 2.2 | 2.3 | 2.4 | 2.5 | 3.0 | 3.1 | 3.2 | 3.3 | 3.4 | 4.0"
+                return Err("Usage: ::set_epoch 2.0 | 2.05 | 2.1 | 2.2 | 2.3 | 2.4 | 2.5 | 3.0 | 3.1 | 3.2 | 3.3 | 3.4 | 4.0 | 4.1"
                     .red()
                     .to_string())
             }
@@ -1883,41 +1926,13 @@ impl Session {
     }
 
     #[cfg(not(target_arch = "wasm32"))]
-    fn display_functions(&self) -> String {
-        use crate::repl::docs::CLARITY_STD_INDEX;
-        format!("{}", CLARITY_STD_INDEX.join("\n").yellow())
-    }
-
-    #[cfg(not(target_arch = "wasm32"))]
-    fn keywords(&self) -> String {
-        use crate::repl::docs::CLARITY_KEYWORDS_INDEX;
-        format!("{}", CLARITY_KEYWORDS_INDEX.join("\n").yellow())
-    }
-
-    #[cfg(not(target_arch = "wasm32"))]
-    fn lookup_functions_or_keywords_docs(&self, exp: &str) -> Option<&str> {
-        use crate::repl::docs::{CLARITY_KEYWORDS_REF, CLARITY_STD_REF};
-        CLARITY_STD_REF
-            .get(exp)
-            .or_else(|| CLARITY_KEYWORDS_REF.get(exp))
-            .map(|s| s.as_str())
-    }
-
-    #[cfg(not(target_arch = "wasm32"))]
     fn display_doc(&self, command: &str) -> Result<String, String> {
-        let keyword = {
-            let mut s = command.to_string();
-            s = s.replace("::describe", "");
-            s = s.replace(' ', "");
-            s
-        };
-
-        match self.lookup_functions_or_keywords_docs(&keyword) {
-            Some(doc) => Ok(format!("{}", doc.yellow())),
-            None => Err(format!(
-                "{}",
-                "It looks like there aren't matches for your search".red()
-            )),
+        let keyword = command.trim_start_matches("::describe").trim();
+        match docs::describe(keyword) {
+            Some(doc) => Ok(doc.as_str().yellow().to_string()),
+            None => Err("It looks like there aren't matches for your search"
+                .red()
+                .to_string()),
         }
     }
 
@@ -1934,6 +1949,24 @@ impl Session {
             perf_hook.clear_buffer();
         }
     }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn display_index<I: Iterator<Item = &'static str>>(
+    command: &str,
+    prefix: &str,
+    title: &str,
+    index: fn(docs::ClarityVersions) -> I,
+) -> Result<String, String> {
+    let versions = match command.strip_prefix(prefix).unwrap_or_default().trim() {
+        "" => docs::ClarityVersions::default(),
+        args => args.parse().map_err(|err: String| err.red().to_string())?,
+    };
+    let names: Vec<_> = index(versions).collect();
+    Ok(format!(
+        "{title} in {versions} (`{prefix} <version|all>` to list another version)\n{}",
+        names.join("\n").yellow()
+    ))
 }
 
 #[derive(Debug, PartialEq)]
@@ -2236,33 +2269,21 @@ mod tests {
             initial_block_height + 1
         );
 
-        // The latest epoch clarinet supports, which deliberately trails
-        // `StacksEpochId::latest()` until an epoch is adopted here — adoption
-        // means `epoch_from_str`, `EpochSpec`, and the devnet config, not just
-        // the interpreter.
+        // The deterministic default need not be the newest supported epoch.
         let supported_latest = DEFAULT_EPOCH.to_string();
         session.handle_command(&format!("::set_epoch {supported_latest}"));
         let current_epoch = session.handle_command("::get_epoch");
         assert_eq!(current_epoch, format!("Current epoch: {supported_latest}"));
 
-        // Canary for upstream adding an epoch. Clarinet supports through 4.0;
-        // 4.1 exists upstream but is not adopted here. If this fails, upstream
-        // has moved again — adopt the pending epoch, or re-pin this and say why.
-        assert_eq!(
-            StacksEpochId::ALL.last(),
-            Some(&StacksEpochId::Epoch41),
-            "upstream added an epoch past the one clarinet knows is pending"
-        );
-
-        // An unadopted epoch is reported as unusable rather than silently
-        // ignored, so the session never lands somewhere the caller didn't ask for.
-        let result = session.handle_command("::set_epoch 4.1");
+        assert_eq!(StacksEpochId::ALL.last(), Some(&StacksEpochId::Epoch41));
+        session.handle_command("::set_epoch 4.1");
+        assert_eq!(session.handle_command("::get_epoch"), "Current epoch: 4.1");
+        let result = session.handle_command("::set_epoch 4.2");
         assert!(
             result.contains("Usage:"),
             "expected usage error, got: {result}"
         );
-        let current_epoch = session.handle_command("::get_epoch");
-        assert_eq!(current_epoch, format!("Current epoch: {supported_latest}"));
+        assert_eq!(session.handle_command("::get_epoch"), "Current epoch: 4.1");
     }
 
     #[test]
@@ -2329,7 +2350,7 @@ mod tests {
         // can not use ClarityContractBuilder to build an invalid contract
         let contract = ClarityContract {
             code_source: ClarityCodeSource::ContractInMemory(snippet.to_string()),
-            name: "should_error".to_string(),
+            name: "should_error".parse().unwrap(),
             deployer: ContractDeployer::Address("ST000000000000000000002AMW42H".into()),
             clarity_version: ClarityVersion::Clarity2,
             epoch: Epoch::Specific(StacksEpochId::Epoch2_05),
@@ -2444,10 +2465,67 @@ mod tests {
     }
 
     #[test]
+    fn transient_deploy_is_rejected_before_changing_sender_nonce_or_state() {
+        let mut session = Session::new_without_boot_contracts(SessionSettings {
+            epoch_id: Some(StacksEpochId::Epoch41),
+            ..SessionSettings::default()
+        });
+        let sender = session.get_tx_sender();
+        let deployer = "ST1SJ3DTE5DN7X54YDH5D64R3BCB6A2AG2ZQ8YPD5";
+        assert_ne!(sender, deployer);
+        let mut contract = ClarityContractBuilder::new()
+            .name("__transient")
+            .deployer(deployer)
+            .epoch(StacksEpochId::Epoch41)
+            .clarity_version(ClarityVersion::Clarity7)
+            .build();
+        let contract_id = contract.expect_resolved_contract_identifier(None);
+
+        for skip_analysis in [false, true] {
+            contract.skip_analysis = skip_analysis;
+            let error = session
+                .deploy_contract_with_inclusion(
+                    &contract,
+                    false,
+                    None,
+                    PostConditionCheck::Unchecked,
+                    None,
+                )
+                .unwrap_err();
+            assert_eq!(
+                error.inclusion,
+                crate::repl::interpreter::BlockInclusion::Rejected
+            );
+            assert!(error.diagnostics[0]
+                .diagnostic
+                .message
+                .contains("Transient contract not supported in Epoch 4.1"));
+            assert_eq!(session.get_tx_sender(), sender);
+            assert_eq!(session.get_nonce(&principal(deployer)).unwrap(), 0);
+            assert!(!session.contracts.contains_key(&contract_id));
+        }
+
+        assert_eq!(
+            run_session_snippet(&mut session, "(+ u1 u2)"),
+            Value::UInt(3)
+        );
+        assert_eq!(session.get_tx_sender(), sender);
+        assert_eq!(session.get_nonce(&principal(&sender)).unwrap(), 0);
+    }
+
+    #[test]
     fn boot_contracts_do_not_bump_a_nonce() {
         // Boot contracts are genesis state on mainnet, not transactions, and
         // they bypass `deploy_contract` entirely.
-        let mut session = Session::new(SessionSettings::default());
+        let mut session = Session::new(SessionSettings {
+            epoch_id: Some(StacksEpochId::Epoch41),
+            ..SessionSettings::default()
+        });
+
+        for address in [BOOT_MAINNET_ADDRESS, BOOT_TESTNET_ADDRESS] {
+            let id = QualifiedContractIdentifier::parse(&format!("{address}.pox-4")).unwrap();
+            assert!(session.boot_contracts.contains_key(&id));
+        }
 
         for addr in [BOOT_MAINNET_ADDRESS, BOOT_TESTNET_ADDRESS] {
             assert_eq!(session.get_nonce(&principal(addr)).unwrap(), 0);
@@ -2619,6 +2697,182 @@ mod tests {
         assert_eq!(session.get_nonce(&addr).unwrap(), 1);
         // The recipient sent nothing, so it owes no nonce.
         assert_eq!(session.get_nonce(&principal(recipient)).unwrap(), 0);
+    }
+
+    #[test]
+    fn native_stx_transfer_gates_recipient_name_length_at_epoch_41() {
+        for epoch in [StacksEpochId::Epoch40, StacksEpochId::Epoch41] {
+            for name_len in [40, 41] {
+                let mut session = Session::new_without_boot_contracts(SessionSettings {
+                    epoch_id: Some(epoch),
+                    ..SessionSettings::default()
+                });
+                let sender = session.get_tx_sender();
+                let addr = principal(&sender);
+                let recipient = format!(
+                    "ST2CY5V39NHDPWSXMW9QDT3HC3GD6Q6XX4CFRK9AG.{}",
+                    "a".repeat(name_len)
+                );
+                session
+                    .interpreter
+                    .mint_stx_balance(addr.clone(), 1000)
+                    .unwrap();
+                let result = session.stx_transfer(100, &recipient, PostConditionCheck::Unchecked);
+                if epoch == StacksEpochId::Epoch41 && name_len == 41 {
+                    result.unwrap_err();
+                    assert_eq!(session.get_nonce(&addr).unwrap(), 0);
+                    assert_eq!(
+                        session.interpreter.get_balance_for_account(&sender, "STX"),
+                        1000
+                    );
+                    assert_eq!(
+                        session
+                            .interpreter
+                            .get_balance_for_account(&recipient, "STX"),
+                        0
+                    );
+                } else {
+                    result.unwrap();
+                    assert_eq!(session.get_nonce(&addr).unwrap(), 1);
+                    assert_eq!(
+                        session.interpreter.get_balance_for_account(&sender, "STX"),
+                        900
+                    );
+                    assert_eq!(
+                        session
+                            .interpreter
+                            .get_balance_for_account(&recipient, "STX"),
+                        100
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn contract_call_rejects_a_target_that_cannot_be_published() {
+        let sender = "ST1SJ3DTE5DN7X54YDH5D64R3BCB6A2AG2ZQ8YPD5";
+        // Unlike names carried in values, this limit predates epoch 4.1.
+        let mut session = Session::new_without_boot_contracts(SessionSettings {
+            epoch_id: Some(StacksEpochId::Epoch40),
+            ..SessionSettings::default()
+        });
+        let mut call = |name_len: usize| {
+            session
+                .call_contract_fn(
+                    &format!("{sender}.{}", "a".repeat(name_len)),
+                    "run",
+                    vec![],
+                    sender,
+                    false,
+                    false,
+                    CallKind::Transaction,
+                    PostConditionCheck::Unchecked,
+                )
+                .unwrap_err()
+        };
+        // A call to a missing contract is mined and fails.
+        assert!(call(40).inclusion.is_included());
+        let error = call(41);
+        assert!(!error.inclusion.is_included());
+        let message = &error.diagnostics[0].diagnostic.message;
+        assert!(
+            message.contains("is 41 bytes long, the limit is 40"),
+            "{message}"
+        );
+        assert_eq!(session.get_nonce(&principal(sender)).unwrap(), 1);
+    }
+
+    #[test]
+    fn contract_call_gates_argument_name_length_at_epoch_41() {
+        let sender = "ST1SJ3DTE5DN7X54YDH5D64R3BCB6A2AG2ZQ8YPD5";
+        let addr = principal(sender);
+        for epoch in [StacksEpochId::Epoch40, StacksEpochId::Epoch41] {
+            let mut session = Session::new_without_boot_contracts(SessionSettings {
+                epoch_id: Some(epoch),
+                ..SessionSettings::default()
+            });
+            let contract = ClarityContractBuilder::new()
+                .name("echo")
+                .deployer(sender)
+                .code_source("(define-public (echo (who (optional principal))) (ok who))".into())
+                .epoch(epoch)
+                .clarity_version(ClarityVersion::default_for_epoch(epoch))
+                .build();
+            session
+                .deploy_contract(&contract, false, None, PostConditionCheck::Unchecked)
+                .unwrap();
+
+            for name_len in [40, 41] {
+                let nonce = session.get_nonce(&addr).unwrap();
+                let who =
+                    PrincipalData::parse(&format!("{sender}.{}", "a".repeat(name_len))).unwrap();
+                // Nested, like the node's check.
+                let arg = Value::some(Value::Principal(who)).unwrap();
+                let result = session.call_contract_fn(
+                    &format!("{sender}.echo"),
+                    "echo",
+                    vec![arg],
+                    sender,
+                    false,
+                    false,
+                    CallKind::Transaction,
+                    PostConditionCheck::Unchecked,
+                );
+                if epoch == StacksEpochId::Epoch41 && name_len == 41 {
+                    let error = result.unwrap_err();
+                    assert!(!error.inclusion.is_included());
+                    assert!(error.diagnostics[0].diagnostic.message.contains(
+                        "Contract call argument contains a contract name longer than 40"
+                    ));
+                    assert_eq!(session.get_nonce(&addr).unwrap(), nonce);
+                } else {
+                    result.unwrap();
+                    assert_eq!(session.get_nonce(&addr).unwrap(), nonce + 1);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn deploy_rejects_an_identifier_deployer_that_cannot_be_published() {
+        let deployer = "ST1SJ3DTE5DN7X54YDH5D64R3BCB6A2AG2ZQ8YPD5";
+        // Unlike names carried in values, this limit predates epoch 4.1.
+        let epoch = StacksEpochId::Epoch40;
+        let mut session = Session::new_without_boot_contracts(SessionSettings {
+            epoch_id: Some(epoch),
+            ..SessionSettings::default()
+        });
+        let mut contract = ClarityContractBuilder::new()
+            .name(&"a".repeat(40))
+            .deployer(deployer)
+            .epoch(epoch)
+            .clarity_version(ClarityVersion::default_for_epoch(epoch))
+            .build();
+        let mut deploy = |contract: &ClarityContract| {
+            session.deploy_contract_with_inclusion(
+                contract,
+                false,
+                None,
+                PostConditionCheck::Unchecked,
+                None,
+            )
+        };
+        deploy(&contract).unwrap();
+
+        // The identifier's name is the one published, and it is not typed.
+        contract.deployer = ContractDeployer::ContractIdentifier(
+            QualifiedContractIdentifier::parse(&format!("{deployer}.{}", "a".repeat(41))).unwrap(),
+        );
+        let error = deploy(&contract).unwrap_err();
+        assert!(!error.inclusion.is_included());
+        let message = &error.diagnostics[0].diagnostic.message;
+        assert!(
+            message.contains("is 41 bytes long, the limit is 40"),
+            "{message}"
+        );
+        // Only the first deploy was charged.
+        assert_eq!(session.get_nonce(&principal(deployer)).unwrap(), 1);
     }
 
     #[test]
@@ -3001,7 +3255,7 @@ mod tests {
 
         let contract = ClarityContract {
             code_source: ClarityCodeSource::ContractInMemory(snippet.to_string()),
-            name: "contract".to_string(),
+            name: "contract".parse().unwrap(),
             deployer: ContractDeployer::Address("ST000000000000000000002AMW42H".into()),
             clarity_version: ClarityVersion::Clarity2,
             epoch: Epoch::Specific(StacksEpochId::Epoch25),

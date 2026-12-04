@@ -68,14 +68,15 @@ async fn mock_requirement(deployer: &str, contract_name: &str) -> ServerGuard {
     server
         .mock(
             "GET",
-            format!("/extended/v1/contract/{deployer}.{contract_name}").as_str(),
+            format!("/extended/v3/smart-contracts/{deployer}.{contract_name}?include=source_code")
+                .as_str(),
         )
         .with_status(200)
         .with_header("content-type", "application/json")
         .with_body(
             serde_json::json!({
                 "source_code": REQUIREMENT_SOURCE,
-                "block_height": 175232,
+                "block": { "height": 175232 },
                 "clarity_version": 3
             })
             .to_string(),

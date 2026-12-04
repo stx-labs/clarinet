@@ -172,8 +172,8 @@ importers:
         specifier: 4.0.0
         version: 4.0.0
       '@stacks/transactions':
-        specifier: 7.6.0
-        version: 7.6.0
+        specifier: 7.8.0
+        version: 7.8.0
       chokidar-cli:
         specifier: 3.0.0
         version: 3.0.0
@@ -190,8 +190,8 @@ importers:
         specifier: 4.0.0
         version: 4.0.0
       '@stacks/transactions':
-        specifier: 7.6.0
-        version: 7.6.0
+        specifier: 7.8.0
+        version: 7.8.0
       chokidar-cli:
         specifier: 3.0.0
         version: 3.0.0
@@ -208,8 +208,8 @@ importers:
         specifier: 4.0.0
         version: 4.0.0
       '@stacks/transactions':
-        specifier: 7.6.0
-        version: 7.6.0
+        specifier: 7.8.0
+        version: 7.8.0
       chokidar-cli:
         specifier: ^3.0.0
         version: 3.0.0
@@ -226,8 +226,8 @@ importers:
         specifier: 4.0.0
         version: 4.0.0
       '@stacks/transactions':
-        specifier: 7.6.0
-        version: 7.6.0
+        specifier: 7.8.0
+        version: 7.8.0
       chokidar-cli:
         specifier: 3.0.0
         version: 3.0.0
@@ -368,11 +368,20 @@ packages:
   '@stacks/common@7.6.0':
     resolution: {integrity: sha512-VUW8WDmZP4wXUNWVvpFerV+7LQ0PqIn8YOs8AjSUMA7ZOXIRLxJHoKxjfiHzJqazy7KlyryPW4kSNBCr7tLqhQ==}
 
+  '@stacks/common@7.8.0':
+    resolution: {integrity: sha512-gr3f3Ul0rdPIHk7HSBbcGlNWPoXcoiU0vvQjBT3mOX+GEeKyL+9JGNfAiqKMtpwcPO0QQa0sktHv3WcY1k78aA==}
+
   '@stacks/network@7.6.0':
     resolution: {integrity: sha512-Blm85nsEbvJoFIFaDp0QE9WMC0Hf+o3Yb0oIDwWu3PPgpVSdndb/bJQUeT6eJTs0ibS26A2E/5d5L0fb4Ff/lA==}
 
+  '@stacks/network@7.8.0':
+    resolution: {integrity: sha512-LmU7pB4eYbe3HRNNhrFZqhyJ8Px805LyRz4OsYG53o1Cp4k6E/N6HHdfejCU9xNLhIRfSXg7lK7PPA3ralFOeQ==}
+
   '@stacks/transactions@7.6.0':
     resolution: {integrity: sha512-s7F7eJtQVnZoB79j8pY9SLKhlvvdYZZD1NSDRWrFjzSJTDmxptL8c50S563WFja6KOhFOgg1jd+p0XWTxFAVyA==}
+
+  '@stacks/transactions@7.8.0':
+    resolution: {integrity: sha512-joomXgm+P7xgJ4OjUt1I4MnZNbljYK9T2P7mdOzYT7Pyr4WsYrPwril143UYr0981BY+gm9L/n7JN2QfPDwiqA==}
 
   '@types/chai@5.2.3':
     resolution: {integrity: sha512-Mw558oeA9fFbv65/y4mHtXDs9bPnFMZAL/jxdPFUpOHHIXX91mcgEHbS5Lahr+pwZFR8A7GQleRWeI6cGFC2UA==}
@@ -917,12 +926,18 @@ snapshots:
 
   '@stacks/common@7.6.0': {}
 
+  '@stacks/common@7.8.0': {}
+
   '@stacks/network@7.6.0':
     dependencies:
       '@stacks/common': 7.6.0
       cross-fetch: 3.2.0
     transitivePeerDependencies:
       - encoding
+
+  '@stacks/network@7.8.0':
+    dependencies:
+      '@stacks/common': 7.8.0
 
   '@stacks/transactions@7.6.0':
     dependencies:
@@ -934,6 +949,14 @@ snapshots:
       lodash.clonedeep: 4.5.0
     transitivePeerDependencies:
       - encoding
+
+  '@stacks/transactions@7.8.0':
+    dependencies:
+      '@noble/hashes': 1.1.5
+      '@noble/secp256k1': 1.7.1
+      '@stacks/common': 7.8.0
+      '@stacks/network': 7.8.0
+      c32check: 2.0.0
 
   '@types/chai@5.2.3':
     dependencies:

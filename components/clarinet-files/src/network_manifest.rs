@@ -2,6 +2,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::LazyLock;
 
+use clarinet_defaults::{DEFAULT_EPOCH, MAINNET_DEFAULT_EPOCH, TESTNET_DEFAULT_EPOCH};
 use clarinet_utils::{
     decrypt_mnemonic_phrase, get_bip32_keys_from_mnemonic, mnemonic_from_phrase, random_mnemonic,
     DerivedKeys, MnemonicEncryptionStrength,
@@ -11,8 +12,11 @@ pub use clarinet_utils::{
     DEFAULT_STACKS_MINER_MNEMONIC,
 };
 use clarity::types::chainstate::{StacksAddress, StacksPrivateKey};
+use clarity::types::StacksEpochId;
 use clarity::util::hash::bytes_to_hex;
 use clarity::util::secp256k1::Secp256k1PublicKey;
+use clarity::vm::representations::CONTRACT_MAX_NAME_LENGTH;
+use clarity::vm::types::PrincipalData;
 use clarity_repl::utils::Environment;
 use serde::{Deserialize, Serialize};
 use toml::value::Value;
@@ -20,6 +24,7 @@ use toml::value::Value;
 use super::FileAccessor;
 use crate::paths;
 
+// This published release includes the configurable 4.1 schedule and Clarity 7.
 pub const DEFAULT_STACKS_NODE_IMAGE: &str = "ghcr.io/stacks-network/stacks-core:4.0.5-alpine";
 pub const DEFAULT_STACKS_SIGNER_IMAGE: &str = "ghcr.io/stacks-network/stacks-signer:4.0.5-alpine";
 pub const DEFAULT_STACKS_API_IMAGE: &str = "hirosystems/stacks-blockchain-api:latest";
@@ -98,6 +103,15 @@ pub enum BitcoinNetwork {
 }
 
 impl StacksNetwork {
+    /// The deterministic offline epoch for this network.
+    pub fn default_epoch(&self) -> StacksEpochId {
+        match self {
+            Self::Mainnet => MAINNET_DEFAULT_EPOCH,
+            Self::Testnet => TESTNET_DEFAULT_EPOCH,
+            Self::Simnet | Self::Devnet => DEFAULT_EPOCH,
+        }
+    }
+
     pub fn get_networks(&self) -> (BitcoinNetwork, StacksNetwork) {
         use StacksNetwork::*;
 
@@ -209,6 +223,7 @@ pub struct DevnetConfigFile {
     pub epoch_3_3: Option<u64>,
     pub epoch_3_4: Option<u64>,
     pub epoch_4_0: Option<u64>,
+    pub epoch_4_1: Option<u64>,
     pub use_docker_gateway_routing: Option<bool>,
     pub docker_platform: Option<String>,
 }
@@ -352,6 +367,7 @@ pub struct DevnetConfig {
     pub epoch_3_3: u64,
     pub epoch_3_4: u64,
     pub epoch_4_0: Option<u64>,
+    pub epoch_4_1: Option<u64>,
     pub use_docker_gateway_routing: bool,
     pub docker_platform: Option<String>,
 }
@@ -378,6 +394,32 @@ pub struct AccountConfig {
     pub is_mainnet: bool,
 }
 
+/// Reports where a settings file failed to parse without quoting it: toml's
+/// own rendering prints the offending line, which can hold a mnemonic.
+fn parse_error_without_source(error: &toml::de::Error, content: &[u8], location: &Path) -> String {
+    let position = error
+        .span()
+        .map(|span| {
+            let before = &content[..span.start.min(content.len())];
+            let line = before.iter().filter(|byte| **byte == b'\n').count() + 1;
+            let line_start = before
+                .iter()
+                .rposition(|byte| *byte == b'\n')
+                .map_or(0, |newline| newline + 1);
+            let column = String::from_utf8_lossy(&before[line_start..])
+                .chars()
+                .count()
+                + 1;
+            format!(" at line {line} column {column}")
+        })
+        .unwrap_or_default();
+    format!(
+        "unable to parse {}: {}{position}",
+        location.display(),
+        error.message()
+    )
+}
+
 impl NetworkManifest {
     pub fn from_project_root(
         project_root: &Path,
@@ -388,8 +430,9 @@ impl NetworkManifest {
         let location = paths::get_network_manifest_path(project_root, &networks.1);
         let network_manifest_file_content = paths::read_content(&location)?;
         let mut network_manifest_file: NetworkManifestFile =
-            toml::from_slice(&network_manifest_file_content)
-                .map_err(|e| format!("unable to parse {}: {e}", location.display()))?;
+            toml::from_slice(&network_manifest_file_content).map_err(|e| {
+                parse_error_without_source(&e, &network_manifest_file_content, &location)
+            })?;
         NetworkManifest::from_network_manifest_file(
             &mut network_manifest_file,
             networks,
@@ -411,7 +454,7 @@ impl NetworkManifest {
 
         let mut network_manifest_file: NetworkManifestFile =
             toml::from_slice(content.as_bytes())
-                .map_err(|e| format!("unable to parse {}: {e}", location.display()))?;
+                .map_err(|e| parse_error_without_source(&e, content.as_bytes(), &location))?;
         NetworkManifest::from_network_manifest_file(
             &mut network_manifest_file,
             networks,
@@ -596,6 +639,24 @@ impl NetworkManifest {
                 ));
             }
 
+            let miner_coinbase_recipient = devnet_config
+                .miner_coinbase_recipient
+                .take()
+                .unwrap_or_else(|| miner_stx_address.clone());
+            // stacks-node refuses to start with a recipient it can't pay.
+            let unpayable = match PrincipalData::parse(&miner_coinbase_recipient) {
+                Ok(principal) if principal.has_overlong_contract_name() => Some(format!(
+                    "the contract name is longer than {CONTRACT_MAX_NAME_LENGTH} bytes"
+                )),
+                Ok(_) => None,
+                Err(_) => Some("not a valid address or contract identifier".into()),
+            };
+            if let Some(reason) = unpayable {
+                return Err(format!(
+                    "Invalid miner_coinbase_recipient \"{miner_coinbase_recipient}\": {reason}"
+                ));
+            }
+
             let stacker_mnemonic = devnet_config
                 .stacker_mnemonic
                 .take()
@@ -700,13 +761,11 @@ impl NetworkManifest {
                 stacks_explorer_port: devnet_config.stacks_explorer_port.unwrap_or(8000),
                 bitcoin_explorer_port: devnet_config.bitcoin_explorer_port.unwrap_or(8001),
                 miner_btc_address,
-                miner_stx_address: miner_stx_address.clone(),
+                miner_stx_address,
                 miner_mnemonic,
                 miner_secret_key_hex,
                 miner_derivation_path,
-                miner_coinbase_recipient: devnet_config
-                    .miner_coinbase_recipient
-                    .unwrap_or(miner_stx_address),
+                miner_coinbase_recipient,
                 miner_wallet_name,
                 pre_nakamoto_mock_signing: devnet_config
                     .pre_nakamoto_mock_signing
@@ -787,6 +846,7 @@ impl NetworkManifest {
                 epoch_3_3: devnet_config.epoch_3_3.unwrap_or(DEFAULT_EPOCH_3_3),
                 epoch_3_4: devnet_config.epoch_3_4.unwrap_or(DEFAULT_EPOCH_3_4),
                 epoch_4_0: Some(devnet_config.epoch_4_0.unwrap_or(DEFAULT_EPOCH_4_0)),
+                epoch_4_1: devnet_config.epoch_4_1,
                 stacks_node_env_vars: devnet_config
                     .stacks_node_env_vars
                     .take()
@@ -917,6 +977,7 @@ impl Default for DevnetConfig {
             epoch_3_3: DEFAULT_EPOCH_3_3,
             epoch_3_4: DEFAULT_EPOCH_3_4,
             epoch_4_0: Some(DEFAULT_EPOCH_4_0),
+            epoch_4_1: None,
             use_docker_gateway_routing: false,
             docker_platform: None,
         }
@@ -1050,6 +1111,66 @@ mod tests {
     }
 
     #[test]
+    fn default_epochs_are_network_specific_and_offline_is_stable() {
+        use clarinet_defaults::{MAINNET_DEFAULT_EPOCH, TESTNET_DEFAULT_EPOCH};
+        use clarity::types::StacksEpochId;
+        use clarity::vm::ClarityVersion;
+
+        assert_eq!(
+            StacksNetwork::Mainnet.default_epoch(),
+            MAINNET_DEFAULT_EPOCH
+        );
+        assert_eq!(
+            StacksNetwork::Testnet.default_epoch(),
+            TESTNET_DEFAULT_EPOCH
+        );
+        for network in [StacksNetwork::Simnet, StacksNetwork::Devnet] {
+            assert_eq!(network.default_epoch(), DEFAULT_EPOCH);
+        }
+        assert_eq!(DEFAULT_EPOCH, StacksEpochId::Epoch40);
+        assert_eq!(
+            ClarityVersion::default_for_epoch(StacksNetwork::Mainnet.default_epoch()),
+            ClarityVersion::Clarity6
+        );
+        assert_eq!(
+            ClarityVersion::default_for_epoch(StacksNetwork::Testnet.default_epoch()),
+            ClarityVersion::Clarity6
+        );
+    }
+
+    #[test]
+    fn epoch_4_1_schedule_is_optional_and_round_trips() {
+        let settings = "[network]\nname = \"devnet\"\n";
+        let historical = parse_devnet_settings(settings);
+        assert_eq!(historical.epoch_4_1, None);
+        assert_eq!(DevnetConfig::default().epoch_4_1, None);
+        let config = parse_devnet_settings(&format!("{settings}[devnet]\nepoch_4_1 = 200\n"));
+        assert_eq!(config.epoch_4_1, Some(200));
+        assert_eq!(config.epoch_4_0, historical.epoch_4_0);
+        let file: DevnetConfigFile = toml::from_str("epoch_4_1 = 200").unwrap();
+        let encoded = toml::to_string(&file).unwrap();
+        let decoded: DevnetConfigFile = toml::from_str(&encoded).unwrap();
+        assert_eq!(decoded.epoch_4_1, Some(200));
+    }
+
+    #[test]
+    fn parse_error_does_not_quote_the_settings_file() {
+        let settings = "[accounts.deployer]\nmnemonic = \"abandon ability able\n";
+        let error = toml::from_str::<NetworkManifestFile>(settings).unwrap_err();
+        // toml's own rendering is what leaks the line
+        assert!(error.to_string().contains("abandon"));
+
+        let message = super::parse_error_without_source(
+            &error,
+            settings.as_bytes(),
+            std::path::Path::new("settings/Mainnet.toml"),
+        );
+        assert!(!message.contains("abandon"));
+        assert!(message.starts_with("unable to parse settings/Mainnet.toml: "));
+        assert!(message.ends_with(" at line 2 column 33"));
+    }
+
+    #[test]
     fn miner_wallet_name_is_never_empty() {
         let network = "[network]\nname = \"devnet\"\n";
         assert_eq!(
@@ -1067,6 +1188,36 @@ mod tests {
         );
         let custom = format!("{network}[devnet]\nminer_wallet_name = \"stacks\"\n");
         assert_eq!(parse_devnet_settings(&custom).miner_wallet_name, "stacks");
+    }
+
+    #[test]
+    fn rejects_coinbase_recipients_the_node_cannot_pay() {
+        const ADDRESS: &str = "ST1PQHQKV0RJXZFY1DGX8MNSNYVE3VGZJSRTPGZGM";
+        let settings_with = |recipient: &str| {
+            format!("[network]\nname = \"devnet\"\n[devnet]\nminer_coinbase_recipient = \"{recipient}\"\n")
+        };
+
+        let longest = format!("{ADDRESS}.{}", "a".repeat(40));
+        assert_eq!(
+            parse_devnet_settings(&settings_with(&longest)).miner_coinbase_recipient,
+            longest
+        );
+        let default = parse_devnet_settings("[network]\nname = \"devnet\"\n");
+        assert_eq!(default.miner_coinbase_recipient, default.miner_stx_address);
+
+        for (recipient, expected) in [
+            (
+                format!("{ADDRESS}.{}", "a".repeat(41)),
+                "longer than 40 bytes",
+            ),
+            ("not-a-principal".to_string(), "not a valid address"),
+        ] {
+            let err = try_parse_devnet_settings(&settings_with(&recipient)).unwrap_err();
+            assert!(
+                err.contains("miner_coinbase_recipient") && err.contains(expected),
+                "{err}"
+            );
+        }
     }
 
     #[test]

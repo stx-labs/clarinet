@@ -28,7 +28,6 @@ name = "ast_cache"
 harness = false
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
-getrandom = { workspace = true }
 clarity = { workspace = true, default-features = false, features = ["wasm-web", "developer-mode"] }
 clarity-types = { workspace = true, features = ["wasm-web", "developer-mode"] }
 console_error_panic_hook = { workspace = true }

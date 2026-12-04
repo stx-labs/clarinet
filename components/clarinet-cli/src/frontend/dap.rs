@@ -657,7 +657,10 @@ fn execute_block_entry(
     use clarity::vm::analysis::contract_interface_builder::ContractInterfaceFunctionAccess;
     use clarity::vm::types::Value;
     use clarity::vm::{ClarityVersion, ExecutionResult};
-    use clarity_repl::repl::interpreter::{BlockInclusion, FailureKind};
+    use clarity_repl::repl::contract_name::DeployableContractName;
+    use clarity_repl::repl::interpreter::{
+        validate_call_args_for_epoch, BlockInclusion, FailureKind,
+    };
     use clarity_repl::repl::post_conditions::{
         parse_post_condition_mode, PostConditionCheck, DEFAULT_POST_CONDITION_MODE,
     };
@@ -750,6 +753,7 @@ fn execute_block_entry(
                                 && function.access == ContractInterfaceFunctionAccess::read_only)
                     });
                 if wrong_access {
+                    validate_call_args_for_epoch(&args, epoch).map_err(reject)?;
                     let inclusion =
                         BlockInclusion::from_uncallable_function(contract, method, epoch);
                     if inclusion.is_included() {
@@ -798,11 +802,11 @@ fn execute_block_entry(
                 })
             }
             "deployContract" => {
-                let name = nonempty_field("name")?;
+                let name = nonempty_field("name")?
+                    .parse::<DeployableContractName>()
+                    .map_err(|error| reject(error.into()))?;
                 let content = string_field("content")?;
-                let contract_id =
-                    QualifiedContractIdentifier::parse(&format!("{sender}.{name}"))
-                        .map_err(|error| reject(format!("Invalid contract identifier: {error}")))?;
+                let contract_id = QualifiedContractIdentifier::new(principal, name.clone().into());
                 let options = Option::<DeployOptions>::deserialize(&tx["options"])
                     .map_err(|e| reject(format!("Invalid deployment options: {e}")))?;
                 let clarity_version = match options.and_then(|o| o.clarity_version) {
@@ -812,7 +816,7 @@ fn execute_block_entry(
                 };
                 dap.prepare_for_call(&contract_id, content);
                 let contract = ClarityContract {
-                    name: name.into(),
+                    name,
                     code_source: ClarityCodeSource::ContractInMemory(
                         session.remap_user_snippet(content.into()),
                     ),
@@ -1180,6 +1184,40 @@ mod batch_tests {
     }
 
     #[test]
+    fn debug_batch_rejects_overlong_argument_names_without_charging_nonces() {
+        let mut session = Session::new(SessionSettings::default());
+        session.update_epoch(StacksEpochId::Epoch41);
+        let sender = session.get_tx_sender();
+        let principal = PrincipalData::parse(&sender).unwrap();
+        let mut dap = DAPDebugger::no_op();
+        let deployment = json!({
+            "type": "deployContract", "name": "names", "sender": sender,
+            "content": "(define-private (hidden (who principal)) who)",
+        });
+        assert_eq!(
+            execute_block_entry(&mut session, &mut dap, &deployment)["status"],
+            "success"
+        );
+        let nonce = session.get_nonce(&principal).unwrap();
+        let overlong = PrincipalData::parse(&format!("{sender}.{}", "a".repeat(41))).unwrap();
+        // A function with the wrong access is refused without running the call.
+        let call = json!({
+            "type": "callPublicFn", "contract": "names", "function": "hidden",
+            "args": [to_raw_value(&Value::from(overlong))], "sender": sender,
+        });
+        let result = execute_block_entry(&mut session, &mut dap, &call);
+        assert_eq!(result["status"], "rejected", "{result}");
+        assert!(
+            result["error"]
+                .as_str()
+                .unwrap()
+                .contains("contract name longer than 40 bytes"),
+            "{result}"
+        );
+        assert_eq!(session.get_nonce(&principal).unwrap(), nonce);
+    }
+
+    #[test]
     fn debug_batch_rejects_malformed_entries_without_charging_nonces() {
         let mut session = Session::new(SessionSettings::default());
         session.update_epoch(clarinet_defaults::DEFAULT_EPOCH);
@@ -1272,6 +1310,10 @@ mod batch_tests {
             invalid["options"] = options;
             malformed.push(invalid);
         }
+
+        let mut invalid = deploy.clone();
+        invalid["name"] = json!("a".repeat(41));
+        malformed.push(invalid);
 
         session.advance_chain_tip(1);
         for entry in malformed {

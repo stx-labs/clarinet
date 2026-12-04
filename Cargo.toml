@@ -23,19 +23,19 @@ default-members = ["components/clarinet-cli"]
 opt-level = 3
 
 [workspace.package]
-version = "4.1.0"
+version = "4.2.0"
 
 # Keep dependencies sorted alphabetically
 [workspace.dependencies]
 # stacks-core git dependencies
-clarity = { git = "https://github.com/stacks-network/stacks-core.git", rev = "be32eb8c1a2a29c7313130949bc571616d7a5e68", package = "clarity", default-features = false }
-clarity-types = { git = "https://github.com/stacks-network/stacks-core.git", rev = "be32eb8c1a2a29c7313130949bc571616d7a5e68", package = "clarity-types" }
-libsigner = { git = "https://github.com/stacks-network/stacks-core.git", rev = "be32eb8c1a2a29c7313130949bc571616d7a5e68", package = "libsigner", default-features = false }
-pox-locking = { git = "https://github.com/stacks-network/stacks-core.git", rev = "be32eb8c1a2a29c7313130949bc571616d7a5e68", package = "pox-locking", default-features = false }
-stacks-codec = { git = "https://github.com/stacks-network/stacks-core.git", rev = "be32eb8c1a2a29c7313130949bc571616d7a5e68", package = "stacks-codec" }
-stacks-common = { git = "https://github.com/stacks-network/stacks-core.git", rev = "be32eb8c1a2a29c7313130949bc571616d7a5e68", package = "stacks-common", default-features = false }
-stacks-transactions = { git = "https://github.com/stacks-network/stacks-core.git", rev = "be32eb8c1a2a29c7313130949bc571616d7a5e68", package = "stacks-transactions", default-features = false }
-stackslib = { git = "https://github.com/stacks-network/stacks-core.git", rev = "be32eb8c1a2a29c7313130949bc571616d7a5e68", package = "stackslib", default-features = false }
+clarity = { git = "https://github.com/stacks-network/stacks-core.git", rev = "21abd39c3bc19c2f42fb96c4fb78826f244bda9d", package = "clarity", default-features = false }
+clarity-types = { git = "https://github.com/stacks-network/stacks-core.git", rev = "21abd39c3bc19c2f42fb96c4fb78826f244bda9d", package = "clarity-types" }
+libsigner = { git = "https://github.com/stacks-network/stacks-core.git", rev = "21abd39c3bc19c2f42fb96c4fb78826f244bda9d", package = "libsigner", default-features = false }
+pox-locking = { git = "https://github.com/stacks-network/stacks-core.git", rev = "21abd39c3bc19c2f42fb96c4fb78826f244bda9d", package = "pox-locking", default-features = false }
+stacks-codec = { git = "https://github.com/stacks-network/stacks-core.git", rev = "21abd39c3bc19c2f42fb96c4fb78826f244bda9d", package = "stacks-codec" }
+stacks-common = { git = "https://github.com/stacks-network/stacks-core.git", rev = "21abd39c3bc19c2f42fb96c4fb78826f244bda9d", package = "stacks-common", default-features = false }
+stacks-transactions = { git = "https://github.com/stacks-network/stacks-core.git", rev = "21abd39c3bc19c2f42fb96c4fb78826f244bda9d", package = "stacks-transactions", default-features = false }
+stackslib = { git = "https://github.com/stacks-network/stacks-core.git", rev = "21abd39c3bc19c2f42fb96c4fb78826f244bda9d", package = "stackslib", default-features = false }
 
 # Internal crates
 clarinet-defaults = { path = "components/clarinet-defaults" }
@@ -58,7 +58,7 @@ crossbeam-channel = "0.5.6"
 crossterm = "0.29.0"
 divan = "0.1"
 futures = "0.3.12"
-getrandom = { version = "0.3", features = ["wasm_js"] }
+getrandom = { version = "0.4", features = ["wasm_js"] }
 indexmap = "2.13.0"
 indoc = "2.0.3"
 js-sys = "0.3.80"
@@ -86,8 +86,8 @@ thiserror = "2"
 tikv-jemallocator = "0.7.0"
 tokio = { version = "1.54.1", features = ["full"] }
 tokio-util = { version = "0.7.16", features = ["codec"] }
-toml = { version = "0.5.6", features = ["preserve_order"] }
-toml_edit = "0.22"
+toml = { version = "1.1.2", features = ["preserve_order"] }
+toml_edit = "0.25"
 wasm-bindgen = { version = "0.2.108" }
 wasm-bindgen-futures = { version = "0.4.58" }
 web-sys = { version = "0.3.85" }
@@ -119,4 +119,4 @@ trait_duplication_in_bounds = "deny"
 unnecessary_struct_initialization = "deny"
 
 [workspace.lints.rust]
-unexpected_cfgs = { level = "warn", check-cfg = ['cfg(wasm_bindgen_unstable_test_coverage)', 'cfg(getrandom_backend, values("wasm_js"))'] }
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(wasm_bindgen_unstable_test_coverage)'] }

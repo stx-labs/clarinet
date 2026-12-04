@@ -370,6 +370,7 @@ impl GetChangesForNewProject {
             # epoch_3_3 = {DEFAULT_EPOCH_3_3}
             # epoch_3_4 = {DEFAULT_EPOCH_3_4}
             # epoch_4_0 = {DEFAULT_EPOCH_4_0}
+            # epoch_4_1 = 164 # opt in to epoch 4.1 (Clarity 7 for new contracts)
 
             # Send some stacking orders
             [[devnet.pox_stacking_orders]]
@@ -426,7 +427,7 @@ impl GetChangesForNewProject {
               "license": "ISC",
               "devDependencies": {{
                 "@stacks/clarinet-sdk": "^4.0.0",
-                "@stacks/transactions": "^7.6.0",
+                "@stacks/transactions": "^7.8.0",
                 "@types/node": "^24.4.0",
                 "chokidar-cli": "^3.0.0",
                 "vitest": "^5.0.5",

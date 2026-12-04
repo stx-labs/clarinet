@@ -2,11 +2,13 @@ use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 
+use clarinet_defaults::{DEFAULT_CLARITY_VERSION, DEFAULT_EPOCH};
 use clarity::types::StacksEpochId;
 use clarity::vm::diagnostic::{Diagnostic, Level};
 use clarity::vm::types::PrincipalData;
 use clarity::vm::ClarityVersion;
 use clarity_repl::repl::boot::BOOT_CONTRACTS_NAMES;
+use clarity_repl::repl::contract_name::DeployableContractName;
 use clarity_repl::repl::{ClarityCodeSource, ClarityContract, ContractDeployer};
 use clarity_repl::{analysis, repl};
 #[cfg(feature = "json_schema")]
@@ -250,7 +252,7 @@ impl ProjectManifest {
             .await?;
 
         let project_manifest_file: ProjectManifestFile = toml::from_slice(content.as_bytes())
-            .map_err(|e| format!("Clarinet.toml file malformatted {e:?}"))?;
+            .map_err(|e| format!("Clarinet.toml file malformatted: {e}"))?;
 
         let mut manifest = ProjectManifest::from_project_manifest_file(
             project_manifest_file,
@@ -292,7 +294,7 @@ impl ProjectManifest {
         let project_manifest_file_content = paths::read_content(location)?;
         let project_manifest_file: ProjectManifestFile =
             toml::from_slice(&project_manifest_file_content[..])
-                .map_err(|e| format!("Clarinet.toml file malformatted {e:?}"))?;
+                .map_err(|e| format!("Clarinet.toml file malformatted: {e}"))?;
 
         let mut manifest = ProjectManifest::from_project_manifest_file(
             project_manifest_file,
@@ -318,6 +320,8 @@ impl ProjectManifest {
         config_contracts: &mut BTreeMap<String, ClarityContract>,
         contracts_settings: &mut HashMap<PathBuf, ClarityContractMetadata>,
     ) -> Result<(), String> {
+        let name: DeployableContractName = contract_name.parse()?;
+
         let code_source = match PathBuf::from_str(contract_path) {
             Ok(path) => ClarityCodeSource::ContractOnDisk(path),
             Err(e) => return Err(format!("unable to parse path {contract_path} ({e})")),
@@ -329,7 +333,7 @@ impl ProjectManifest {
         config_contracts.insert(
             contract_name.to_string(),
             ClarityContract {
-                name: contract_name.to_string(),
+                name,
                 deployer: deployer.clone(),
                 code_source,
                 clarity_version: parsed_clarity_version,
@@ -371,14 +375,11 @@ impl ProjectManifest {
         ]
         .into_iter()
         .flatten()
-        .map(|message| {
-            clarity_repl::ueprint!("Warning: {message}");
-            Diagnostic {
-                level: Level::Warning,
-                message: message.into(),
-                spans: vec![],
-                suggestion: None,
-            }
+        .map(|message| Diagnostic {
+            level: Level::Warning,
+            message: message.into(),
+            spans: vec![],
+            suggestion: None,
         })
         .collect();
         let mut repl_settings = project_manifest_file
@@ -523,6 +524,33 @@ impl ProjectManifest {
             }
         };
 
+        let deployment_version = DEFAULT_CLARITY_VERSION;
+        let deployment_timing = if DEFAULT_EPOCH >= StacksEpochId::Epoch41 {
+            "Since epoch 4.1"
+        } else {
+            "Starting with epoch 4.1"
+        };
+        config.diagnostics.extend(
+            config_contracts
+                .values()
+                .filter(|contract| contract.clarity_version < deployment_version)
+                .map(|contract| Diagnostic {
+                    level: Level::Warning,
+                    message: stacks_common::bounded_format!(
+                        "Contract `{}` resolves to epoch {} / {}. {deployment_timing}, new deployments require the latest Clarity version. Existing deployed contracts remain callable.",
+                        contract.name,
+                        contract.epoch.resolve(),
+                        contract.clarity_version,
+                    ),
+                    spans: vec![],
+                    suggestion: Some(format!(
+                        "Test the source under {deployment_version}, then set epoch = \"latest\" and clarity_version = {} in [contracts.{}] before deploying to a 4.1+ network.",
+                        clarity_repl::repl::clarity_version_to_u8(deployment_version),
+                        contract.name,
+                    )),
+                }),
+        );
+
         config.contracts = config_contracts;
         config.contracts_settings = contracts_settings;
         config.project.requirements = Some(config_requirements);
@@ -548,7 +576,7 @@ fn get_epoch_and_clarity_version(
         Some("latest") => clarity_repl::repl::Epoch::Latest,
         Some(epoch) => {
             let stacks_epoch = clarity_repl::repl::epoch_from_str(epoch).ok_or(
-                    "epoch field invalid (value supported: 2.0, 2.05, 2.1, 2.2, 2.3, 2.4, 2.5, 3.0, 3.1, 3.2, 3.3, 3.4, 4.0, latest)",
+                    "epoch field invalid (value supported: 2.0, 2.05, 2.1, 2.2, 2.3, 2.4, 2.5, 3.0, 3.1, 3.2, 3.3, 3.4, 4.0, 4.1, latest)",
                 )?;
             clarity_repl::repl::Epoch::Specific(stacks_epoch)
         }
@@ -772,7 +800,7 @@ mod tests {
         assert!(matches!(contract.epoch, clarity_repl::repl::Epoch::Latest));
         let toml_value = toml::Value::try_from(contract).unwrap();
         let pretty_toml = toml::ser::to_string_pretty(&toml_value).unwrap();
-        assert!(pretty_toml.contains("epoch = 'latest'"));
+        assert!(pretty_toml.contains(r#"epoch = "latest""#));
     }
 
     #[test]
@@ -880,6 +908,107 @@ mod tests {
             &PathBuf::from("/tmp/clarinet.toml"),
             false,
         )
+    }
+
+    #[test]
+    fn test_deployment_warnings_name_each_affected_contract() {
+        let manifest = parse_manifest(indoc! {r#"
+            [project]
+            name = "historical"
+            [contracts.first]
+            path = "contracts/first.clar"
+            epoch = "2.1"
+            clarity_version = 1
+            [contracts.second]
+            path = "contracts/second.clar"
+            epoch = "3.4"
+            clarity_version = 5
+        "#})
+        .unwrap();
+
+        assert_eq!(manifest.diagnostics.len(), 2);
+        for (diagnostic, name, epoch, version) in [
+            (&manifest.diagnostics[0], "first", "2.1", "Clarity 1"),
+            (&manifest.diagnostics[1], "second", "3.4", "Clarity 5"),
+        ] {
+            assert_eq!(diagnostic.level, Level::Warning);
+            assert!(diagnostic.message.contains(&format!("`{name}`")));
+            assert!(diagnostic
+                .message
+                .contains(&format!("epoch {epoch} / {version}")));
+            assert!(diagnostic
+                .message
+                .contains("new deployments require the latest Clarity version"));
+            let deployment_timing = if DEFAULT_EPOCH >= StacksEpochId::Epoch41 {
+                "Since epoch 4.1"
+            } else {
+                "Starting with epoch 4.1"
+            };
+            assert!(diagnostic.message.contains(deployment_timing));
+            assert!(diagnostic
+                .message
+                .contains("Existing deployed contracts remain callable"));
+            let remedy = diagnostic.suggestion.as_ref().unwrap();
+            assert!(remedy.contains(&format!("Test the source under {DEFAULT_CLARITY_VERSION}")));
+            assert!(remedy.contains("epoch = \"latest\""));
+            assert!(remedy.contains(&format!(
+                "clarity_version = {}",
+                clarity_repl::repl::clarity_version_to_u8(DEFAULT_CLARITY_VERSION)
+            )));
+            assert!(remedy.contains(&format!("[contracts.{name}]")));
+        }
+    }
+
+    #[test]
+    fn test_deployment_warnings_use_resolved_versions() {
+        let default_version = clarity_repl::repl::clarity_version_to_u8(DEFAULT_CLARITY_VERSION);
+        let manifest = parse_manifest(&formatdoc! {r#"
+            [project]
+            name = "defaults"
+            [contracts.omitted]
+            path = "contracts/omitted.clar"
+            [contracts.inferred]
+            path = "contracts/inferred.clar"
+            epoch = "3.4"
+            [contracts.current]
+            path = "contracts/current.clar"
+            epoch = "latest"
+            clarity_version = {default_version}
+            [contracts.current_inferred]
+            path = "contracts/current-inferred.clar"
+            epoch = "latest"
+        "#})
+        .unwrap();
+
+        assert_eq!(manifest.diagnostics.len(), 2);
+        assert!(manifest.diagnostics.iter().any(|diagnostic| {
+            diagnostic.message.contains("`omitted`")
+                && diagnostic.message.contains("epoch 2.05 / Clarity 1")
+        }));
+        assert!(manifest.diagnostics.iter().any(|diagnostic| {
+            diagnostic.message.contains("`inferred`")
+                && diagnostic.message.contains("epoch 3.4 / Clarity 5")
+        }));
+        assert_eq!(
+            manifest.contracts["omitted"].clarity_version,
+            ClarityVersion::Clarity1
+        );
+        assert_eq!(
+            manifest.contracts["omitted"].epoch.resolve(),
+            StacksEpochId::Epoch2_05
+        );
+        assert_eq!(
+            manifest.contracts["current_inferred"].clarity_version,
+            DEFAULT_CLARITY_VERSION
+        );
+        assert_eq!(
+            manifest.contracts["current"].clarity_version,
+            DEFAULT_CLARITY_VERSION
+        );
+        assert!(manifest.diagnostics.iter().all(|diagnostic| {
+            !diagnostic.message.contains("`current`")
+                && !diagnostic.message.contains("`current_inferred`")
+        }));
     }
 
     #[test]

@@ -8,7 +8,7 @@ use clarinet_files::StacksNetwork;
 use clarity::types::chainstate::StacksAddress;
 use clarity::types::{Address, StacksEpochId};
 use clarity::vm::types::StandardPrincipalData;
-use clarity::vm::{ClarityVersion, ContractName, Value};
+use clarity::vm::{ClarityVersion, Value};
 use clarity_repl::repl::boot::{
     SBTC_CONTRACTS_NAMES, SBTC_MAINNET_ADDRESS_PRINCIPAL, SBTC_TOKEN_MAINNET_ADDRESS,
 };
@@ -144,7 +144,7 @@ fn can_fund_initial_sbtc_balance_with_explicit_sbtc_requirements() {
         .map(|contract_name| {
             TransactionSpecification::EmulatedContractPublish(
                 EmulatedContractPublishSpecification {
-                    contract_name: ContractName::try_from(contract_name.to_string()).unwrap(),
+                    contract_name: contract_name.parse().unwrap(),
                     source: "(define-read-only (unused) u1)".to_string(),
                     clarity_version: ClarityVersion::Clarity3,
                     location: PathBuf::from(format!("./requirements/{contract_name}.clar")),
