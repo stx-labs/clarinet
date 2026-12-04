@@ -166,54 +166,6 @@ async fn handle_new_stacks_block(
     success_response()
 }
 
-#[cfg(feature = "stacks-signers")]
-async fn handle_stackerdb_chunks(
-    Extension(app_state): Extension<AppState>,
-    Json(payload): Json<JsonValue>,
-) -> Result<Json<JsonValue>, (StatusCode, Json<JsonValue>)> {
-    let AppState {
-        indexer_rw_lock,
-        background_job_tx,
-        bitcoin_config: _,
-        ctx,
-    } = app_state;
-    use std::time::{SystemTime, UNIX_EPOCH};
-
-    try_info!(ctx, "POST /stackerdb_chunks");
-
-    // Standardize the structure of the StackerDB chunk, and identify the kind of update that this new message would imply.
-    let Ok(epoch) = SystemTime::now().duration_since(UNIX_EPOCH) else {
-        return error_response("Unable to get system receipt_time".to_string(), &ctx);
-    };
-    let chain_event = match indexer_rw_lock.write() {
-        Ok(mut indexer) => {
-            indexer.handle_stacks_marshalled_stackerdb_chunk(payload, epoch.as_millis(), &ctx)
-        }
-        Err(e) => {
-            return error_response(format!("Unable to acquire background_job_tx: {e}"), &ctx);
-        }
-    };
-
-    match chain_event {
-        Ok(Some(chain_event)) => {
-            if let Err(e) = background_job_tx.lock().map(|tx| {
-                tx.send(ObserverCommand::PropagateStacksChainEvent(chain_event))
-                    .map_err(|e| format!("Unable to send stacks chain event: {}", e))
-            }) {
-                return error_response(format!("unable to acquire background_job_tx: {e}"), &ctx);
-            }
-        }
-        Ok(None) => {
-            try_info!(ctx, "No chain event was generated");
-        }
-        Err(e) => {
-            return error_response(format!("Chain event error: {e}"), &ctx);
-        }
-    }
-
-    success_response()
-}
-
 async fn handle_new_microblocks(
     Extension(app_state): Extension<AppState>,
     Json(marshalled_microblock): Json<JsonValue>,
@@ -493,11 +445,6 @@ pub fn create_router(
         .route("/attachments/new", post(handle_new_attachment))
         .route("/mined_block", post(handle_mined_block))
         .route("/mined_microblock", post(handle_mined_microblock));
-
-    #[cfg(feature = "stacks-signers")]
-    {
-        router = router.route("/stackerdb_chunks", post(handle_stackerdb_chunks));
-    }
 
     if bitcoin_rpc_proxy_enabled {
         router = router

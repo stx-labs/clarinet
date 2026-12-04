@@ -33,10 +33,6 @@ clarinet-deployments = { path = "../clarinet-deployments" }
 hiro-system-kit = { path = "../hiro-system-kit", features = ["log"] }
 observer = { path = "../observer" }
 
-[features]
-default = []
-stacks-signers = ["observer/stacks-signers"]
-
 [dev-dependencies]
 mockito = { workspace = true }
 stacks-rpc-client = { path = "../stacks-rpc-client", features = ["mock"] }
