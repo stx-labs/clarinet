@@ -29,7 +29,7 @@ pub const MAINNET_40_START_HEIGHT: u32 = 8_665_568;
 // The krypton testnet was reset in 2026. Epoch transitions map to Bitcoin heights
 // (from sample/conf/testnet-follower-conf.toml in stacks-core):
 //   3.0 → Bitcoin 1802, 3.1 → Bitcoin 1803, 3.2 → Bitcoin 1804,
-//   3.3 → Bitcoin 1805, 3.4 → Bitcoin 1806, 4.0 → Bitcoin 2702.
+//   3.3 → Bitcoin 1805, 3.4 → Bitcoin 1806, 4.0 → Bitcoin 2702, 4.1 → Bitcoin 45300.
 // Bitcoin 1803 had no sortition so Epoch 3.1 has no Stacks blocks; 3.1 and 3.2
 // share the same start height.
 pub const TESTNET_20_START_HEIGHT: u32 = 1;
@@ -45,6 +45,7 @@ pub const TESTNET_32_START_HEIGHT: u32 = 730;
 pub const TESTNET_33_START_HEIGHT: u32 = 731;
 pub const TESTNET_34_START_HEIGHT: u32 = 732;
 pub const TESTNET_40_START_HEIGHT: u32 = 2_825;
+pub const TESTNET_41_START_HEIGHT: u32 = 1_191_657;
 
 pub fn epoch_for_height(is_mainnet: bool, height: u32) -> StacksEpochId {
     if is_mainnet {
@@ -109,8 +110,10 @@ fn epoch_for_testnet_height(height: u32) -> StacksEpochId {
         StacksEpochId::Epoch33
     } else if height < TESTNET_40_START_HEIGHT {
         StacksEpochId::Epoch34
-    } else {
+    } else if height < TESTNET_41_START_HEIGHT {
         StacksEpochId::Epoch40
+    } else {
+        StacksEpochId::Epoch41
     }
 }
 
@@ -345,6 +348,25 @@ mod tests {
     use indoc::indoc;
 
     use super::*;
+
+    #[test]
+    fn testnet_epoch_4_1_activation_boundary() {
+        for (height, expected) in [
+            (2_824, StacksEpochId::Epoch34),
+            (2_825, StacksEpochId::Epoch40),
+            (1_191_656, StacksEpochId::Epoch40),
+            (1_191_657, StacksEpochId::Epoch41),
+            (1_191_658, StacksEpochId::Epoch41),
+            (u32::MAX, StacksEpochId::Epoch41),
+        ] {
+            assert_eq!(epoch_for_height(false, height), expected, "{height}");
+        }
+        assert_eq!(epoch_for_height(true, 1_191_657), StacksEpochId::Epoch31);
+        assert_eq!(
+            epoch_for_height(true, MAINNET_40_START_HEIGHT),
+            StacksEpochId::Epoch40
+        );
+    }
 
     #[test]
     fn test_http_client_fetch_info() {

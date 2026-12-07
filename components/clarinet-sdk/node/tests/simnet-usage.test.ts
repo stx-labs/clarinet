@@ -21,7 +21,7 @@ const bootContractsAtGenesis = 27;
 //   costs-4 (Epoch33) x 2 addrs
 //   pox-5   (Epoch40) x 2 addrs
 const bootContractsAtEpoch40 = bootContractsAtGenesis + 4;
-const latestEpochStr = "4.0";
+const latestEpochStr = "4.1";
 
 const deploymentPlanPath = path.join(
   process.cwd(),
@@ -633,8 +633,8 @@ describe("simnet can get contracts info and deploy contracts", () => {
     expect(contract3Interface.clarity_version).toBe("Clarity1");
   });
 
-  it("can deploy contract with clarity_version in mineBlock", () => {
-    simnet.setEpoch(latestEpochStr);
+  it("can deploy contract with clarity_version in mineBlock before epoch 4.1", () => {
+    simnet.setEpoch("4.0");
     const source = "(define-public (get-height) (ok burn-block-height))";
 
     const [deployRes] = simnet.mineBlock([
@@ -667,7 +667,7 @@ describe("simnet can get contracts info and deploy contracts", () => {
     });
 
     const contractInterface = simnet.getContractsInterfaces().get(`${simnet.deployer}.test-null`)!;
-    expect(contractInterface).toBeDefined();
+    expect(contractInterface.clarity_version).toBe("Clarity7");
 
     const { result } = simnet.callPublicFn("test-null", "test", [], address1);
     expect(result).toStrictEqual(Cl.ok(Cl.bool(true)));

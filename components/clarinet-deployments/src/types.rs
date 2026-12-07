@@ -1654,8 +1654,8 @@ mod tests {
                 .unwrap();
                 let expected = match (&network, epoch) {
                     (StacksNetwork::Simnet, Some(EpochSpec::Epoch3_0)) => ClarityVersion::Clarity3,
-                    (_, Some(EpochSpec::Epoch4_1)) => ClarityVersion::Clarity7,
-                    _ => ClarityVersion::Clarity6,
+                    (StacksNetwork::Simnet, Some(EpochSpec::Epoch4_0)) => ClarityVersion::Clarity6,
+                    _ => ClarityVersion::Clarity7,
                 };
                 let version = match &deployment.plan.batches[0].transactions[0] {
                     TransactionSpecification::ContractPublish(spec) => spec.clarity_version,
@@ -1749,9 +1749,14 @@ mod tests {
     }
 
     #[test]
-    fn epoch_4_1_schedule_is_opt_in_and_preserves_history() {
+    fn epoch_4_1_schedule_defaults_and_preserves_history() {
         let mut config = DevnetConfig::default();
-        assert_eq!(EpochSpec::Epoch4_1.start_height(&config), None);
+        assert_eq!(EpochSpec::Epoch4_1.start_height(&config), Some(164));
+        let default = BurnchainEpochConfig::from(&config);
+        let epoch = default.burnchain.epochs.last().unwrap();
+        assert_eq!(epoch.epoch_name, EpochSpec::Epoch4_1);
+        assert_eq!(epoch.start_height, 164);
+        config.epoch_4_1 = None;
         let historical = BurnchainEpochConfig::from(&config);
         assert!(!historical
             .burnchain
@@ -1857,13 +1862,17 @@ mod tests {
                 [[burnchain.epochs]]
                 epoch_name = "4.0"
                 start_height = 162
+
+                [[burnchain.epochs]]
+                epoch_name = "4.1"
+                start_height = 164
                 "#
             }
         );
     }
 
     #[test]
-    fn test_epoch_config_with_optional_next_epoch() {
+    fn test_epoch_config_with_explicit_epochs() {
         let devnet_config = DevnetConfig {
             epoch_2_0: 1,
             epoch_2_05: 2,
@@ -1878,6 +1887,7 @@ mod tests {
             epoch_3_3: 11,
             epoch_3_4: 12,
             epoch_4_0: Some(13),
+            epoch_4_1: Some(14),
             ..Default::default()
         };
 
@@ -1938,6 +1948,10 @@ mod tests {
                 [[burnchain.epochs]]
                 epoch_name = "4.0"
                 start_height = 13
+
+                [[burnchain.epochs]]
+                epoch_name = "4.1"
+                start_height = 14
                 "#
             }
         );

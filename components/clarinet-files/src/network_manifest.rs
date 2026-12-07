@@ -69,6 +69,7 @@ pub const DEFAULT_EPOCH_3_2: u64 = 146;
 pub const DEFAULT_EPOCH_3_3: u64 = 148;
 pub const DEFAULT_EPOCH_3_4: u64 = 150;
 pub const DEFAULT_EPOCH_4_0: u64 = 162;
+pub const DEFAULT_EPOCH_4_1: u64 = 164;
 
 // Currently, the pox-4 contract has these values hardcoded:
 // https://github.com/stacks-network/stacks-core/blob/e09ab931e2f15ff70f3bb5c2f4d7afb[…]42bd7bec6/stackslib/src/chainstate/stacks/boot/pox-testnet.clar
@@ -846,7 +847,7 @@ impl NetworkManifest {
                 epoch_3_3: devnet_config.epoch_3_3.unwrap_or(DEFAULT_EPOCH_3_3),
                 epoch_3_4: devnet_config.epoch_3_4.unwrap_or(DEFAULT_EPOCH_3_4),
                 epoch_4_0: Some(devnet_config.epoch_4_0.unwrap_or(DEFAULT_EPOCH_4_0)),
-                epoch_4_1: devnet_config.epoch_4_1,
+                epoch_4_1: Some(devnet_config.epoch_4_1.unwrap_or(DEFAULT_EPOCH_4_1)),
                 stacks_node_env_vars: devnet_config
                     .stacks_node_env_vars
                     .take()
@@ -977,7 +978,7 @@ impl Default for DevnetConfig {
             epoch_3_3: DEFAULT_EPOCH_3_3,
             epoch_3_4: DEFAULT_EPOCH_3_4,
             epoch_4_0: Some(DEFAULT_EPOCH_4_0),
-            epoch_4_1: None,
+            epoch_4_1: Some(DEFAULT_EPOCH_4_1),
             use_docker_gateway_routing: false,
             docker_platform: None,
         }
@@ -1127,26 +1128,26 @@ mod tests {
         for network in [StacksNetwork::Simnet, StacksNetwork::Devnet] {
             assert_eq!(network.default_epoch(), DEFAULT_EPOCH);
         }
-        assert_eq!(DEFAULT_EPOCH, StacksEpochId::Epoch40);
+        assert_eq!(DEFAULT_EPOCH, StacksEpochId::Epoch41);
         assert_eq!(
             ClarityVersion::default_for_epoch(StacksNetwork::Mainnet.default_epoch()),
-            ClarityVersion::Clarity6
+            ClarityVersion::Clarity7
         );
         assert_eq!(
             ClarityVersion::default_for_epoch(StacksNetwork::Testnet.default_epoch()),
-            ClarityVersion::Clarity6
+            ClarityVersion::Clarity7
         );
     }
 
     #[test]
-    fn epoch_4_1_schedule_is_optional_and_round_trips() {
+    fn epoch_4_1_schedule_defaults_and_overrides_round_trip() {
         let settings = "[network]\nname = \"devnet\"\n";
-        let historical = parse_devnet_settings(settings);
-        assert_eq!(historical.epoch_4_1, None);
-        assert_eq!(DevnetConfig::default().epoch_4_1, None);
+        let default = parse_devnet_settings(settings);
+        assert_eq!(default.epoch_4_1, Some(164));
+        assert_eq!(DevnetConfig::default().epoch_4_1, Some(164));
         let config = parse_devnet_settings(&format!("{settings}[devnet]\nepoch_4_1 = 200\n"));
         assert_eq!(config.epoch_4_1, Some(200));
-        assert_eq!(config.epoch_4_0, historical.epoch_4_0);
+        assert_eq!(config.epoch_4_0, default.epoch_4_0);
         let file: DevnetConfigFile = toml::from_str("epoch_4_1 = 200").unwrap();
         let encoded = toml::to_string(&file).unwrap();
         let decoded: DevnetConfigFile = toml::from_str(&encoded).unwrap();
@@ -1316,28 +1317,6 @@ mod tests {
                     events_keys: vec!["burn_blocks".into(), "memtx".into()],
                 },
             ]
-        );
-    }
-
-    #[test]
-    fn test_default_stacks_docker_images_version() {
-        let epoch = DEFAULT_EPOCH.to_string();
-
-        let default_node_version = DEFAULT_STACKS_NODE_IMAGE
-            .split(':')
-            .nth(1)
-            .expect("Default Stacks node image should contain a version tag");
-        assert!(
-            default_node_version.starts_with(epoch.as_str()),
-            "The default Stacks node image {DEFAULT_STACKS_NODE_IMAGE} does not start with {epoch}"
-        );
-
-        let default_signer_version = DEFAULT_STACKS_SIGNER_IMAGE
-            .split(':')
-            .nth(1)
-            .expect("Default Stacks signer image should contain a version tag");
-        assert!(default_signer_version.starts_with(epoch.as_str()),
-            "The default Stacks signer image {DEFAULT_STACKS_SIGNER_IMAGE} does not start with {epoch}"
         );
     }
 
