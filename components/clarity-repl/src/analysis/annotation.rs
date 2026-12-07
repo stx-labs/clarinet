@@ -93,6 +93,7 @@ pub enum WarningKind {
     Noop,
     Panic,
     RenamedBuiltin,
+    Secp256r1Verify,
     UnnecessaryAsMaxLen,
     UnnecessaryPublic,
     UnnecessaryTuple,
