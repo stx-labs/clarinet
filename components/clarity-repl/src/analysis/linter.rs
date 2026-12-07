@@ -57,6 +57,8 @@ pub enum LintName {
     Panic,
     /// Warn that a builtin function was renamed in a later Clarity version
     RenamedBuiltin,
+    /// Warn about `secp256r1-verify`, as secp256r1 (P-256) is reported to be broken
+    Secp256r1Verify,
     /// Find unnecessary `as-max-len?` calls
     UnnecessaryAsMaxLen,
     /// Find public functions that could be read-only
@@ -149,6 +151,7 @@ impl LintGroup {
                 LintName::Noop,
                 LintName::Panic,
                 LintName::RenamedBuiltin,
+                LintName::Secp256r1Verify,
             ],
             Style => &[
                 LintName::CaseBinding,
