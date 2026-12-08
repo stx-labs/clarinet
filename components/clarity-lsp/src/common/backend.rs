@@ -1,6 +1,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, RwLock};
 
+use clarinet_files::tooling::{ToolingReport, ToolingScan};
 use clarinet_files::{paths, FileAccessor, ProjectManifest};
 use clarity_repl::analysis::LintDiagnostic;
 use clarity_repl::repl::boot::get_boot_contract_epoch_and_clarity_version;
@@ -50,6 +51,9 @@ async fn build_and_commit<F>(
 where
     F: FnOnce(&mut EditorState),
 {
+    let tooling_warning =
+        check_tooling_once(editor_state, &manifest_location, file_accessor).await?;
+
     // `mem::take` would be cheaper, but then a `build_state` error would
     // require manually restoring the cache. We eat the clone for safety.
     let cached_asts = Some(editor_state.try_read(|es| es.ast_cache.clone())?);
@@ -82,7 +86,12 @@ where
 
     let new_cache_entries = match built {
         Ok(entries) => entries,
-        Err(e) => return Ok(LspNotificationResponse::error(&e)),
+        Err(e) => {
+            return Ok(LspNotificationResponse {
+                tooling_warning,
+                ..LspNotificationResponse::error(&e)
+            })
+        }
     };
 
     editor_state.try_write(|es| {
@@ -107,7 +116,25 @@ where
         aggregated_diagnostics,
         env_simnet_diagnostics,
         notification,
+        tooling_warning,
     })
+}
+
+/// Once per manifest, before the build, so a failing build still reports.
+async fn check_tooling_once(
+    editor_state: &mut EditorStateInput,
+    manifest_location: &Path,
+    file_accessor: Option<&dyn FileAccessor>,
+) -> Result<Option<String>, String> {
+    let Some(host) = editor_state.try_write(|es| es.claim_tooling_check(manifest_location))? else {
+        return Ok(None);
+    };
+    let Some(project_dir) = manifest_location.parent() else {
+        return Ok(None);
+    };
+    let scan = ToolingScan::gather(project_dir, file_accessor).await;
+    let report = ToolingReport::new(host, &scan);
+    Ok((!report.is_empty()).then(|| report.inline()))
 }
 
 async fn resolve_manifest_location(
@@ -173,6 +200,8 @@ pub struct LspNotificationResponse {
     pub aggregated_diagnostics: Vec<(PathBuf, Vec<LintDiagnostic>)>,
     pub env_simnet_diagnostics: Vec<(PathBuf, Vec<LspDiagnostic>)>,
     pub notification: Option<(MessageType, String)>,
+    /// Once per project per session
+    pub tooling_warning: Option<String>,
 }
 
 impl LspNotificationResponse {
@@ -181,6 +210,7 @@ impl LspNotificationResponse {
             aggregated_diagnostics: vec![],
             env_simnet_diagnostics: vec![],
             notification: Some((MessageType::ERROR, format!("Internal error: {message}"))),
+            tooling_warning: None,
         }
     }
 }
@@ -940,6 +970,150 @@ mod lsp_tests {
         ) -> clarinet_files::FileAccessorResult<()> {
             Box::pin(async { Ok(()) })
         }
+    }
+
+    /// Package files from a map, the rest from `project`.
+    struct WithPackages {
+        project: TestFileAccessor,
+        packages: Vec<(PathBuf, String)>,
+    }
+
+    impl WithPackages {
+        fn new(project: TestFileAccessor, packages: &[(&str, &str)]) -> Self {
+            let packages = packages
+                .iter()
+                .map(|(path, content)| (PathBuf::from(path), content.to_string()))
+                .collect();
+            Self { project, packages }
+        }
+
+        /// `Some` for a package file, holding its content if it exists.
+        fn package_file(&self, path: &str) -> Option<Option<String>> {
+            let path = Path::new(path);
+            let file_name = path.file_name()?.to_str()?;
+            let is_package_file = file_name == "package.json"
+                || file_name.ends_with(".lock")
+                || file_name.ends_with(".lockb")
+                || file_name.ends_with("-lock.yaml")
+                || file_name.ends_with("-lock.json");
+            if !is_package_file {
+                return None;
+            }
+            // Longest suffix, so `node_modules/x/package.json` isn't the root one.
+            let content = self
+                .packages
+                .iter()
+                .filter(|(suffix, _)| path.ends_with(suffix))
+                .max_by_key(|(suffix, _)| suffix.components().count())
+                .map(|(_, content)| content.clone());
+            Some(content)
+        }
+    }
+
+    impl FileAccessor for WithPackages {
+        fn file_exists(&self, path: String) -> clarinet_files::FileAccessorResult<bool> {
+            match self.package_file(&path) {
+                Some(content) => Box::pin(async move { Ok(content.is_some()) }),
+                None => self.project.file_exists(path),
+            }
+        }
+
+        fn read_file(&self, path: String) -> clarinet_files::FileAccessorResult<String> {
+            match self.package_file(&path) {
+                Some(content) => {
+                    Box::pin(async move { content.ok_or_else(|| "not found".to_string()) })
+                }
+                None => self.project.read_file(path),
+            }
+        }
+
+        fn read_files(
+            &self,
+            contracts_paths: Vec<String>,
+        ) -> clarinet_files::FileAccessorResult<HashMap<String, String>> {
+            self.project.read_files(contracts_paths)
+        }
+
+        fn write_file(
+            &self,
+            path: String,
+            content: &[u8],
+        ) -> clarinet_files::FileAccessorResult<()> {
+            self.project.write_file(path, content)
+        }
+    }
+
+    const SKEWED_PACKAGES: [(&str, &str); 2] = [
+        (
+            "package.json",
+            r#"{ "devDependencies": { "@stacks/clarinet-sdk": "^4.0.0" } }"#,
+        ),
+        (
+            "node_modules/@stacks/clarinet-sdk/package.json",
+            r#"{ "name": "@stacks/clarinet-sdk", "version": "4.0.0" }"#,
+        ),
+    ];
+
+    fn extension_4_2() -> Option<clarinet_files::tooling::Host> {
+        Some(clarinet_files::tooling::Host::Extension {
+            version: clarinet_files::tooling::Version::new(4, 2, 0),
+        })
+    }
+
+    async fn save(
+        editor_state: &mut EditorStateInput,
+        file_accessor: &WithPackages,
+    ) -> LspNotificationResponse {
+        let notification = LspNotification::ContractSaved(PathBuf::from("test.clar"));
+        process_notification(notification, editor_state, Some(file_accessor))
+            .await
+            .expect("Failed to process notification")
+    }
+
+    #[tokio::test]
+    async fn out_of_step_sdk_is_reported_once_per_project() {
+        let project = TestFileAccessor::new("(define-read-only (one) u1)".to_string());
+        let file_accessor = WithPackages::new(project, &SKEWED_PACKAGES);
+        let mut editor_state =
+            EditorStateInput::Owned(EditorState::with_tooling_host(extension_4_2()));
+
+        let warning = save(&mut editor_state, &file_accessor)
+            .await
+            .tooling_warning
+            .expect("the first build reports the skew");
+        assert!(
+            warning.contains(
+                "@stacks/clarinet-sdk 4.0.0 (node_modules) is behind the Clarity extension 4.2.0"
+            ),
+            "{warning}"
+        );
+        assert!(warning.contains("npm install --save-dev @stacks/clarinet-sdk@4.2.0"));
+
+        let again = save(&mut editor_state, &file_accessor).await;
+        assert_eq!(again.tooling_warning, None, "reported twice in one session");
+
+        let mut unchecked = EditorStateInput::Owned(EditorState::new());
+        let response = save(&mut unchecked, &file_accessor).await;
+        assert_eq!(
+            response.tooling_warning, None,
+            "a bridge without a host never checks"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_failing_build_still_reports_the_skew() {
+        let project = TestFileAccessor::with_unparsable_manifest("(+ 1 2)".to_string());
+        let file_accessor = WithPackages::new(project, &SKEWED_PACKAGES);
+        let mut editor_state =
+            EditorStateInput::Owned(EditorState::with_tooling_host(extension_4_2()));
+
+        let response = save(&mut editor_state, &file_accessor).await;
+        assert!(
+            matches!(response.notification, Some((MessageType::ERROR, _))),
+            "the manifest must fail to build: {:?}",
+            response.notification
+        );
+        assert!(response.tooling_warning.is_some());
     }
 
     #[tokio::test]
