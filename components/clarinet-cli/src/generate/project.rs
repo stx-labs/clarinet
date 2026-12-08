@@ -1,3 +1,4 @@
+use clarinet_files::tooling::{Version, VITEST_ENVIRONMENT_RANGE};
 use clarinet_files::{
     DEFAULT_BITCOIN_EXPLORER_IMAGE, DEFAULT_BITCOIN_NODE_IMAGE, DEFAULT_EPOCH_2_0,
     DEFAULT_EPOCH_2_05, DEFAULT_EPOCH_2_1, DEFAULT_EPOCH_2_2, DEFAULT_EPOCH_2_3, DEFAULT_EPOCH_2_4,
@@ -15,6 +16,11 @@ use clarinet_utils::{
 use indoc::{formatdoc, indoc};
 
 use super::changes::{Changes, DirectoryCreation, FileCreation};
+
+fn sdk_range() -> String {
+    let version = Version::parse(env!("CARGO_PKG_VERSION")).expect("crate versions are semver");
+    format!("~{}.{}.0", version.major, version.minor)
+}
 
 pub struct GetChangesForNewProject {
     project_path: String,
@@ -410,6 +416,7 @@ impl GetChangesForNewProject {
     }
 
     fn create_package_json(&mut self) {
+        let sdk_range = sdk_range();
         #[rustfmt::skip]
         let content = formatdoc!(r#"
             {{
@@ -426,12 +433,12 @@ impl GetChangesForNewProject {
               "author": "",
               "license": "ISC",
               "devDependencies": {{
-                "@stacks/clarinet-sdk": "^4.0.0",
+                "@stacks/clarinet-sdk": "{sdk_range}",
                 "@stacks/transactions": "^7.8.0",
                 "@types/node": "^24.4.0",
                 "chokidar-cli": "^3.0.0",
                 "vitest": "^5.0.5",
-                "vitest-environment-clarinet": "^4.0.0"
+                "vitest-environment-clarinet": "{VITEST_ENVIRONMENT_RANGE}"
               }}
             }}
         "#,
@@ -553,6 +560,98 @@ mod tests {
     use clarinet_utils::DEFAULT_DEVNET_ACCOUNTS;
 
     use super::*;
+
+    #[derive(serde::Deserialize)]
+    struct GeneratedPackageJson {
+        #[serde(rename = "devDependencies")]
+        dev_dependencies: BTreeMap<String, String>,
+    }
+
+    fn generated_package_json() -> GeneratedPackageJson {
+        let content = GetChangesForNewProject::new("/tmp".into(), "drift-guard".into(), false)
+            .run()
+            .expect("project generation failed")
+            .into_iter()
+            .find_map(|change| match change {
+                Changes::AddFile(file) if file.path.ends_with("package.json") => Some(file.content),
+                _ => None,
+            })
+            .expect("generated project has no package.json");
+        serde_json::from_str(&content).expect("generated package.json is not valid")
+    }
+
+    /// A fresh project must pass the check at any version its ranges allow.
+    #[test]
+    fn versions_the_template_allows_pass_the_version_check() {
+        use clarinet_files::tooling::{
+            check, npm_range_accepts, CliInstall, Host, PackageManager, PackageState,
+            ProjectTooling, SDK_PACKAGE, VITEST_ENVIRONMENT_PACKAGE,
+        };
+
+        let package_json = generated_package_json();
+        let range = |name: &str| {
+            package_json
+                .dev_dependencies
+                .get(name)
+                .unwrap_or_else(|| panic!("the template declares no {name}"))
+                .clone()
+        };
+        let cli = Version::parse(env!("CARGO_PKG_VERSION")).unwrap();
+        let host = Host::Cli {
+            version: cli.clone(),
+            install: CliInstall::Unknown,
+        };
+        let installed = |version: &Version| PackageState::Installed {
+            version: version.clone(),
+            section: None,
+        };
+        let passes = |sdk: PackageState, vitest_environment: PackageState| {
+            let tooling = ProjectTooling {
+                package_manager: PackageManager::Npm,
+                declared: vec![],
+                sdk,
+                vitest_environment,
+            };
+            check(&host, &tooling).is_empty()
+        };
+
+        let sdk_range = range(SDK_PACKAGE);
+        let sdk_candidates = [
+            cli.clone(),
+            Version::new(cli.major, cli.minor, cli.patch + 9),
+            Version::new(cli.major, cli.minor + 1, 0),
+            Version::new(cli.major + 1, 0, 0),
+        ];
+        let mut accepted = 0;
+        for candidate in &sdk_candidates {
+            if npm_range_accepts(&sdk_range, candidate) == Some(true) {
+                accepted += 1;
+                assert!(
+                    passes(installed(candidate), PackageState::Absent),
+                    "{SDK_PACKAGE} {sdk_range} lets npm install {candidate}, which the check reports"
+                );
+            }
+        }
+        assert_eq!(npm_range_accepts(&sdk_range, &cli), Some(true));
+        assert!(accepted >= 2, "{sdk_range} should accept the CLI's patches");
+
+        let environment_range = range(VITEST_ENVIRONMENT_PACKAGE);
+        let mut accepted = 0;
+        for candidate in ["2.6.0", "3.0.0", "4.0.0", "4.9.0", "5.0.0"] {
+            let candidate = Version::parse(candidate).unwrap();
+            if npm_range_accepts(&environment_range, &candidate) == Some(true) {
+                accepted += 1;
+                assert!(
+                    passes(PackageState::Absent, installed(&candidate)),
+                    "{VITEST_ENVIRONMENT_PACKAGE} {environment_range} allows {candidate}, which the check reports"
+                );
+            }
+        }
+        assert!(
+            accepted >= 1,
+            "{environment_range} accepts no known release"
+        );
+    }
 
     #[derive(serde::Deserialize)]
     struct GeneratedDevnet {
