@@ -1,0 +1,20 @@
+[project]
+name = 'project-contracts'
+description = 'sample project to test getProjectContracts'
+cache_dir = './cache'
+
+[[project.requirements]]
+contract_id = 'SP2PABAF9FTAJYNFZH93XENAJ8FVY99RRM50D2JG9.nft-trait'
+
+[contracts.collectible]
+path = 'contracts/collectible.clar'
+clarity_version = 3
+epoch = 3.0
+
+[contracts.registry]
+path = 'contracts/registry.clar'
+clarity_version = 3
+epoch = 3.0
+
+[remaps]
+'SP2PABAF9FTAJYNFZH93XENAJ8FVY99RRM50D2JG9.nft-trait' = { testnet = 'ST1NXBK3K5YYMD6FD41MVNP3JS1GABZ8TRVX023PT.nft-trait' }

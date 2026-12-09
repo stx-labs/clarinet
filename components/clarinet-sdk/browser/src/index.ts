@@ -24,6 +24,7 @@ export {
 } from "../../common/src/sdkProxyHelpers.js";
 
 export { init, SDK, getSessionProxy, type Simnet };
+export type { ContractKind, ProjectContract } from "@stacks/clarinet-sdk-wasm-browser";
 export { defaultVfs, defaultFileStore } from "./defaultVfs.js";
 
 // @ts-ignore

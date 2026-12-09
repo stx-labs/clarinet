@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 
 use clarinet_defaults::DEFAULT_EPOCH;
 use clarinet_deployments::diagnostic_digest::DiagnosticsDigest;
+use clarinet_deployments::project_contracts::list_project_contracts;
 use clarinet_deployments::types::{
     DeploymentGenerationArtifacts, DeploymentSpecification, DeploymentSpecificationFile,
 };
@@ -62,6 +63,8 @@ extern "C" {
     pub type IContractAST;
     #[wasm_bindgen(typescript_type = "Map<string, IContractInterface>")]
     pub type IContractInterfaces;
+    #[wasm_bindgen(typescript_type = "ProjectContract[]")]
+    pub type ProjectContracts;
 }
 
 impl EpochString {
@@ -820,6 +823,31 @@ impl SDK {
         self.generate_deployment_plan_internal(cwd, manifest_path)
             .await?;
         Ok(())
+    }
+
+    /// Lists the contracts of a project with their kind, their interface and
+    /// their id on each network. Needs no session and leaves the current one
+    /// untouched. Requirements missing from the cache are fetched from
+    /// `api_base_url`, which defaults to the one of the current session, and
+    /// cached.
+    #[wasm_bindgen(js_name=getProjectContracts)]
+    pub async fn get_project_contracts(
+        &self,
+        cwd: &str,
+        manifest_path: &str,
+        api_base_url: Option<String>,
+    ) -> Result<ProjectContracts, String> {
+        let manifest_location = paths::try_parse_path(manifest_path, Some(&PathBuf::from(cwd)))
+            .ok_or("Failed to parse manifest location")?;
+        let manifest =
+            ProjectManifest::from_file_accessor(&manifest_location, true, &*self.file_accessor)
+                .await?;
+        let api_base_url = api_base_url.as_deref().or(self.api_base_url.as_deref());
+        let contracts =
+            list_project_contracts(&manifest, Some(&*self.file_accessor), api_base_url).await?;
+        encode_to_js(&contracts)
+            .map(JsCast::unchecked_into)
+            .map_err(|e| e.to_string())
     }
 
     async fn write_deployment_plan(

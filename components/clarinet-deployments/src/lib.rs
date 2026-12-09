@@ -4,6 +4,7 @@ pub mod contract_remaps;
 pub mod diagnostic_digest;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod onchain;
+pub mod project_contracts;
 pub mod requirements;
 pub mod source_remap;
 pub mod types;
@@ -1510,26 +1511,12 @@ pub async fn generate_default_deployment_with_cache(
     // Warn about a needed contract that the plan does not publish, because it
     // does not exist on testnet.
     if matches!(network, StacksNetwork::Testnet) && project_dependencies_complete {
-        let listed_requirements = manifest.project.requirements.iter().flatten();
-        let mut pending: Vec<_> = listed_requirements
-            .filter_map(|requirement| {
-                QualifiedContractIdentifier::parse(&requirement.contract_id).ok()
-            })
-            .chain(contract_asts.keys().cloned())
-            .collect();
-        let mut needed = BTreeSet::new();
-        while let Some(contract_id) = pending.pop() {
-            if remaps.contains(&contract_id) || !needed.insert(contract_id.clone()) {
-                continue;
-            }
-            if let Some(contract_dependencies) = dependencies.get(&contract_id) {
-                pending.extend(
-                    contract_dependencies
-                        .iter()
-                        .map(|dependency| dependency.contract_id.clone()),
-                );
-            }
-        }
+        let needed = needed_on_testnet(
+            manifest,
+            contract_asts.keys().cloned(),
+            &dependencies,
+            &remaps,
+        );
         for epoch_transactions in transactions.values_mut() {
             epoch_transactions.retain(|tx| match tx {
                 TransactionSpecification::RequirementPublish(spec) => {
@@ -1754,6 +1741,56 @@ pub async fn generate_default_deployment_with_cache(
     };
 
     Ok((deployment, artifacts, found_env_simnet))
+}
+
+fn listed_requirements(
+    manifest: &ProjectManifest,
+) -> impl Iterator<Item = QualifiedContractIdentifier> + '_ {
+    manifest
+        .project
+        .requirements
+        .iter()
+        .flatten()
+        .filter_map(|requirement| QualifiedContractIdentifier::parse(&requirement.contract_id).ok())
+}
+
+/// What a testnet plan needs: the listed requirements, the project contracts
+/// and their dependencies, without following a remapped contract.
+fn needed_on_testnet(
+    manifest: &ProjectManifest,
+    project_contracts: impl Iterator<Item = QualifiedContractIdentifier>,
+    dependencies: &BTreeMap<QualifiedContractIdentifier, DependencySet>,
+    remaps: &types::ContractRemaps,
+) -> BTreeSet<QualifiedContractIdentifier> {
+    dependency_closure(
+        listed_requirements(manifest).chain(project_contracts),
+        dependencies,
+        |contract_id| remaps.contains(contract_id),
+    )
+}
+
+/// `roots` and all that they depend on. A contract that `skip` matches is left
+/// out, and so are the dependencies only it has.
+fn dependency_closure(
+    roots: impl IntoIterator<Item = QualifiedContractIdentifier>,
+    dependencies: &BTreeMap<QualifiedContractIdentifier, DependencySet>,
+    skip: impl Fn(&QualifiedContractIdentifier) -> bool,
+) -> BTreeSet<QualifiedContractIdentifier> {
+    let mut pending: Vec<_> = roots.into_iter().collect();
+    let mut closure = BTreeSet::new();
+    while let Some(contract_id) = pending.pop() {
+        if skip(&contract_id) || !closure.insert(contract_id.clone()) {
+            continue;
+        }
+        if let Some(contract_dependencies) = dependencies.get(&contract_id) {
+            pending.extend(
+                contract_dependencies
+                    .iter()
+                    .map(|dependency| dependency.contract_id.clone()),
+            );
+        }
+    }
+    closure
 }
 
 fn add_transaction_to_epoch(
