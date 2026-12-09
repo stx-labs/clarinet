@@ -51,10 +51,11 @@ fn normalize_dot_segments(path: PathBuf) -> PathBuf {
 }
 
 /// The `C:` or `//server/share` prefix of an absolute Windows path, once separators are `/`.
+/// A bare `C:` counts: it is the wasm32 `Path::parent` of `C:/file`.
 #[cfg(any(target_arch = "wasm32", test))]
 fn windows_prefix(path: &str) -> Option<&str> {
     match path.as_bytes() {
-        [drive, b':', b'/', ..] if drive.is_ascii_alphabetic() => Some(&path[..2]),
+        [drive, b':'] | [drive, b':', b'/', ..] if drive.is_ascii_alphabetic() => Some(&path[..2]),
         [b'/', b'/', ..] => Some(
             path.match_indices('/')
                 .nth(3)
@@ -271,6 +272,12 @@ mod tests {
             "C:/project/Clarinet.toml",
         ),
         ("/cache", Some("D:/work/project"), "D:/cache"),
+        ("/cache", Some("D:"), "D:/cache"),
+        (
+            r"contracts\counter.clar",
+            Some("D:"),
+            "D:/contracts/counter.clar",
+        ),
         (
             r"\cache",
             Some(r"\\server\share\project"),
