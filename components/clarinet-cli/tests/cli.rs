@@ -889,20 +889,18 @@ fn test_check_project_standard_output_shows_notes_without_warnings() {
 }
 
 /// Create a project with one contract that both trips a lint and is rejected by
-/// `call_checker`, and return its path.
+/// `call_checker`, and return its path. The contract is in epoch 4.0: from epoch
+/// 4.1 the type-checker rejects the wrong-arity call itself, before the lints run.
 fn create_project_with_rejected_contract(
     project_name: &str,
 ) -> (tempfile::TempDir, std::path::PathBuf) {
     let temp_dir = create_new_project(project_name);
     let project_path = temp_dir.path().join(project_name);
 
-    let output = Command::new(env!("CARGO_BIN_EXE_clarinet"))
-        .args(["contract", "new", "arity"])
-        .current_dir(&project_path)
-        .output()
-        .unwrap();
-    assert!(output.status.success(), "clarinet contract new failed");
-
+    append_to_manifest(
+        &project_path,
+        "[contracts.arity]\npath = \"contracts/arity.clar\"\nclarity_version = 6\nepoch = \"4.0\"\n",
+    );
     fs::write(
         project_path.join("contracts").join("arity.clar"),
         "(define-constant MY_UNUSED u42)\n(define-private (foo (a uint)) (ok a))\n(define-public (main) (ok (foo u1 u2)))\n",

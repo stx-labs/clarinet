@@ -1031,8 +1031,9 @@ mod batch_tests {
                         "../../../clarinet-sdk/node/tests/fixtures/raw-transactions/transactions.json"
                     ))
                     .unwrap();
+                    // The fixture deploy pins a Clarity version, which epoch 4.1 rejects.
                     let mut session = Session::new(SessionSettings {
-                        epoch_id: Some(clarinet_defaults::DEFAULT_EPOCH),
+                        epoch_id: Some(StacksEpochId::Epoch40),
                         ..SessionSettings::default()
                     });
                     let principal =
@@ -1110,77 +1111,98 @@ mod batch_tests {
     }
 
     #[test]
-    fn debug_batch_executes_read_only_targets_as_transactions() {
-        let mut session = Session::new(SessionSettings::default());
-        session.update_epoch(clarinet_defaults::DEFAULT_EPOCH);
-        let sender = session.get_tx_sender();
-        let principal = PrincipalData::parse(&sender).unwrap();
-        let mut dap = DAPDebugger::no_op();
-        let deployment = json!({
-            "type": "deployContract", "name": "reads", "sender": sender,
-            "content": indoc::indoc! {"
-                (define-data-var count uint u0)
-                (define-public (increment) (ok (var-set count (+ (var-get count) u1))))
-                (define-read-only (peek) (var-get count))
-                (define-read-only (fail) (err u7))
-                (define-read-only (panic) (/ u1 u0))
-                (define-private (hidden) u99)
-            "},
-        });
-        assert_eq!(
-            execute_block_entry(&mut session, &mut dap, &deployment)["status"],
-            "success"
-        );
-        let nonce = session.get_nonce(&principal).unwrap();
-        session.advance_chain_tip(1);
-        let height = session.interpreter.get_block_height();
-        let results: Vec<_> = ["peek", "increment", "peek", "fail", "panic", "hidden", "peek"]
-            .into_iter()
-            .map(|method| {
-                execute_block_entry(
-                    &mut session,
-                    &mut dap,
-                    &json!({"type": "callPublicFn", "contract": "reads", "function": method, "args": [], "sender": sender}),
-                )
-            })
-            .collect();
-        for (result, expected) in results.iter().zip([
-            "success",
-            "success",
-            "success",
-            "included_failure",
-            "included_failure",
-            "included_failure",
-            "success",
-        ]) {
-            assert_eq!(result["status"], expected, "{result}");
-        }
-        for (index, value) in [
-            (0, Value::UInt(0)),
-            (2, Value::UInt(1)),
-            (3, Value::err_uint(7)),
-            (6, Value::UInt(1)),
-        ] {
-            assert_eq!(results[index]["execution"]["result"], to_raw_value(&value));
-            assert_eq!(results[index]["execution"]["events"], "[]");
-        }
-        // Like a node's receipt: `(err none)` when execution produced no value.
-        for index in [4, 5] {
-            assert_eq!(results[index]["kind"], "runtime_error");
+    fn debug_batch_read_only_targets_obey_epoch_access() {
+        for epoch in [StacksEpochId::Epoch40, StacksEpochId::Epoch41] {
+            let forbidden = epoch.forbids_top_level_read_only_calls();
+            let mut session = Session::new(SessionSettings::default());
+            session.update_epoch(epoch);
+            let sender = session.get_tx_sender();
+            let principal = PrincipalData::parse(&sender).unwrap();
+            let mut dap = DAPDebugger::no_op();
+            let deployment = json!({
+                "type": "deployContract", "name": "reads", "sender": sender,
+                "content": indoc::indoc! {"
+                    (define-data-var count uint u0)
+                    (define-public (increment) (ok (var-set count (+ (var-get count) u1))))
+                    (define-read-only (peek) (var-get count))
+                    (define-read-only (fail) (err u7))
+                    (define-read-only (panic) (/ u1 u0))
+                    (define-private (hidden) u99)
+                "},
+            });
             assert_eq!(
-                results[index]["execution"]["result"],
-                to_raw_value(&Value::err_none())
+                execute_block_entry(&mut session, &mut dap, &deployment)["status"],
+                "success"
             );
-            assert_eq!(results[index]["execution"]["events"], "[]");
+            let nonce = session.get_nonce(&principal).unwrap();
+            session.advance_chain_tip(1);
+            let height = session.interpreter.get_block_height();
+            let results: Vec<_> = ["peek", "increment", "peek", "fail", "panic", "hidden", "peek"]
+                .into_iter()
+                .map(|method| {
+                    execute_block_entry(
+                        &mut session,
+                        &mut dap,
+                        &json!({"type": "callPublicFn", "contract": "reads", "function": method, "args": [], "sender": sender}),
+                    )
+                })
+                .collect();
+            let read_only = if forbidden {
+                "included_failure"
+            } else {
+                "success"
+            };
+            for (result, expected) in results.iter().zip([
+                read_only,
+                "success",
+                read_only,
+                "included_failure",
+                "included_failure",
+                "included_failure",
+                read_only,
+            ]) {
+                assert_eq!(result["status"], expected, "{epoch}: {result}");
+            }
+            // Like a node's receipt: `(err none)` when execution produced no value.
+            let valueless: &[usize] = if forbidden {
+                &[0, 2, 3, 4, 5, 6]
+            } else {
+                &[4, 5]
+            };
+            for &index in valueless {
+                assert_eq!(results[index]["kind"], "runtime_error");
+                assert_eq!(
+                    results[index]["execution"]["result"],
+                    to_raw_value(&Value::err_none())
+                );
+                assert_eq!(results[index]["execution"]["events"], "[]");
+            }
+            if forbidden {
+                // Refused before the function runs, so `fail` and `panic` never do.
+                for index in [0, 2, 3, 4, 6] {
+                    let error = results[index]["error"].as_str().unwrap();
+                    assert!(error.ends_with("is not public"), "{error}");
+                }
+            } else {
+                for (index, value) in [
+                    (0, Value::UInt(0)),
+                    (2, Value::UInt(1)),
+                    (3, Value::err_uint(7)),
+                    (6, Value::UInt(1)),
+                ] {
+                    assert_eq!(results[index]["execution"]["result"], to_raw_value(&value));
+                    assert_eq!(results[index]["execution"]["events"], "[]");
+                }
+                assert_eq!(results[3]["kind"], "abort_by_response");
+                assert!(results[4]["error"]
+                    .as_str()
+                    .unwrap()
+                    .contains("DivisionByZero"));
+            }
+            assert_eq!(results[5]["error"], "hidden is not a public function");
+            assert_eq!(session.get_nonce(&principal).unwrap(), nonce + 7);
+            assert_eq!(session.interpreter.get_block_height(), height);
         }
-        assert_eq!(results[3]["kind"], "abort_by_response");
-        assert!(results[4]["error"]
-            .as_str()
-            .unwrap()
-            .contains("DivisionByZero"));
-        assert_eq!(results[5]["error"], "hidden is not a public function");
-        assert_eq!(session.get_nonce(&principal).unwrap(), nonce + 7);
-        assert_eq!(session.interpreter.get_block_height(), height);
     }
 
     #[test]
@@ -1298,6 +1320,8 @@ mod batch_tests {
         }
         let deploy =
             json!({"type": "deployContract", "name": "new", "content": "true", "sender": sender});
+        let default_version =
+            clarity_repl::repl::clarity_version_to_u8(clarinet_defaults::DEFAULT_CLARITY_VERSION);
         for options in [
             json!(false),
             json!({"clarityVersion": "3"}),
@@ -1305,6 +1329,8 @@ mod batch_tests {
             json!({"clarityVersion": 99}),
             // Would truncate to Clarity 1 as a `u8`.
             json!({"clarityVersion": 257}),
+            // Epoch 4.1 deploys only its default version.
+            json!({"clarityVersion": default_version - 1}),
         ] {
             let mut invalid = deploy.clone();
             invalid["options"] = options;
@@ -1345,7 +1371,7 @@ mod batch_tests {
         for (name, options) in [
             ("null-options", serde_json::Value::Null),
             ("empty-options", json!({})),
-            ("versioned", json!({"clarityVersion": 2})),
+            ("versioned", json!({"clarityVersion": default_version})),
         ] {
             let mut valid = deploy.clone();
             valid["name"] = json!(name);
@@ -1357,6 +1383,21 @@ mod batch_tests {
             );
         }
         let id = session.resolve_contract_id(&sender, "versioned").unwrap();
+        assert_eq!(
+            session.contracts[&id].analysis.clarity_version,
+            clarinet_defaults::DEFAULT_CLARITY_VERSION
+        );
+
+        // Earlier epochs honor an older pinned version.
+        let mut session = Session::new(SessionSettings::default());
+        session.update_epoch(StacksEpochId::Epoch40);
+        let mut pinned = deploy;
+        pinned["options"] = json!({"clarityVersion": 2});
+        assert_eq!(
+            execute_block_entry(&mut session, &mut dap, &pinned)["status"],
+            "success"
+        );
+        let id = session.resolve_contract_id(&sender, "new").unwrap();
         assert_eq!(
             session.contracts[&id].analysis.clarity_version,
             clarity::vm::ClarityVersion::Clarity2

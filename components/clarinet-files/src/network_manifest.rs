@@ -1097,7 +1097,7 @@ mod tests {
     use super::{DevnetConfigFile, DEFAULT_MINER_WALLET_NAME};
     use crate::{
         DevnetConfig, NetworkManifest, NetworkManifestFile, StacksNetwork, StacksNodeEventObserver,
-        DEFAULT_BITCOIN_NODE_IMAGE, DEFAULT_STACKS_NODE_IMAGE, DEFAULT_STACKS_SIGNER_IMAGE,
+        DEFAULT_BITCOIN_NODE_IMAGE,
     };
 
     fn try_parse_devnet_settings(settings: &str) -> Result<DevnetConfig, String> {

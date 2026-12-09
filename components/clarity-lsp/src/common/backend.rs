@@ -885,20 +885,21 @@ mod lsp_tests {
         }
 
         /// The same project with the default lint configuration, instead of the
-        /// `[linter.groups] all = false` the other tests use.
+        /// `[linter.groups] all = false` the other tests use. Its contract is in
+        /// epoch 4.0, the last whose type-checker leaves a wrong-arity call to
+        /// `call_checker`.
         fn with_default_lints(contract: String) -> Self {
-            let clarity_version =
-                clarity_repl::repl::clarity_version_to_u8(DEFAULT_CLARITY_VERSION);
             Self {
-                project_manifest: formatdoc! {r#"
+                project_manifest: indoc! {r#"
                     [project]
                     name = 'test-project'
 
                     [contracts.counter]
                     path = 'contracts/test.clar'
-                    epoch = 'latest'
-                    clarity_version = {clarity_version}
-                "#},
+                    epoch = '4.0'
+                    clarity_version = 6
+                "#}
+                .to_string(),
                 ..Self::new(contract)
             }
         }
@@ -1047,8 +1048,8 @@ mod lsp_tests {
             .get("end_line")
             .expect("span didn't have a \"end_line\" field");
 
-        assert_eq!(start_line, &Value::from(8));
-        assert_eq!(end_line, &Value::from(10));
+        assert_eq!(start_line, &Value::from(9));
+        assert_eq!(end_line, &Value::from(9));
     }
 
     #[test]
@@ -1205,7 +1206,7 @@ mod lsp_tests {
         let Some(spans_array) = spans.as_array() else {
             panic!("spans should be an array");
         };
-        assert_eq!(spans_array.len(), 3, "Spans array should have one item");
+        assert_eq!(spans_array.len(), 1, "Spans array should have one item");
         let span1 = spans_array.first().expect("Failed to get expected span");
         let start_line1 = span1
             .get("start_line")
@@ -1223,10 +1224,10 @@ mod lsp_tests {
             .get("end_column")
             .expect("span didn't have a \"end_column\" field");
 
-        assert_eq!(start_line1, &Value::from(21));
-        assert_eq!(start_column1, &Value::from(6));
-        assert_eq!(end_line1, &Value::from(21));
-        assert_eq!(end_column1, &Value::from(10));
+        assert_eq!(start_line1, &Value::from(23));
+        assert_eq!(start_column1, &Value::from(9));
+        assert_eq!(end_line1, &Value::from(23));
+        assert_eq!(end_column1, &Value::from(38));
     }
 
     fn get_env_simnet_diags(source: &str) -> Vec<ls_types::Diagnostic> {

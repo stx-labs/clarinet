@@ -13,7 +13,7 @@ use clarinet_deployments::types::{
     RequirementPublishSpecification, TransactionPlanSpecification, TransactionSpecification,
     TransactionsBatchSpecification,
 };
-use clarinet_files::{NetworkManifest, NetworkManifestFile, StacksNetwork};
+use clarinet_files::{NetworkManifest, NetworkManifestFile, StacksNetwork, DEFAULT_EPOCH_4_1};
 use clarinet_utils::DEFAULT_DEPLOYER_MNEMONIC as DEPLOYER_MNEMONIC;
 use clarity::codec::StacksMessageCodec;
 use clarity::vm::types::{PrincipalData, QualifiedContractIdentifier, StandardPrincipalData};
@@ -126,10 +126,11 @@ fn json_mock(server: &mut ServerGuard, path: &str, status: usize, body: impl AsR
         .with_body(body)
 }
 
-/// Past every epoch, as after an epoch 4.0 snapshot. Polled repeatedly.
+/// The tip of the epoch 4.0 snapshot, one burn block before the default epoch 4.1,
+/// which no longer publishes the Clarity 3 these contracts pin. Polled repeatedly.
 fn mock_node_info(server: &mut ServerGuard) -> Mock {
     let info = NodeInfo {
-        burn_block_height: 200,
+        burn_block_height: DEFAULT_EPOCH_4_1 - 1,
         stacks_tip_height: 70,
         ..Default::default()
     };
