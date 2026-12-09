@@ -262,6 +262,11 @@ mod tests {
         ),
         ("Clarinet.toml", Some(r"C:\"), "C:/Clarinet.toml"),
         (
+            r"contracts\counter.clar",
+            Some("D:"),
+            "D:/contracts/counter.clar",
+        ),
+        (
             "Clarinet.toml",
             Some(r"\\server\share"),
             "//server/share/Clarinet.toml",
@@ -273,11 +278,6 @@ mod tests {
         ),
         ("/cache", Some("D:/work/project"), "D:/cache"),
         ("/cache", Some("D:"), "D:/cache"),
-        (
-            r"contracts\counter.clar",
-            Some("D:"),
-            "D:/contracts/counter.clar",
-        ),
         (
             r"\cache",
             Some(r"\\server\share\project"),
