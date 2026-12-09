@@ -123,12 +123,19 @@ describe("a plain project", () => {
     });
   });
 
-  it("does not need or change a session", async () => {
+  it("lists another project from an SDK that has a session, leaving it as is", async () => {
     const simnet = await initSimnet(manifestPath);
     const interfacesBefore = simnet.getContractsInterfaces();
 
-    await simnet.getProjectContracts(process.cwd(), "tests/fixtures/project-contracts/Clarinet.toml");
+    const contracts = await simnet.getProjectContracts(
+      process.cwd(),
+      "tests/fixtures/project-contracts/Clarinet.toml",
+    );
 
+    expect(contracts.filter((c) => c.kind === "project").map((c) => c.name)).toStrictEqual([
+      "collectible",
+      "registry",
+    ]);
     expect(simnet.getContractsInterfaces()).toStrictEqual(interfacesBefore);
   });
 });

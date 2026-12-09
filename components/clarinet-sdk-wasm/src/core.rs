@@ -9,8 +9,8 @@ use clarinet_deployments::types::{
     DeploymentGenerationArtifacts, DeploymentSpecification, DeploymentSpecificationFile,
 };
 use clarinet_deployments::{
-    generate_default_deployment, get_default_deployment_path, initiate_session_from_manifest,
-    update_session_with_deployment_plan,
+    contract_interface_from_result, generate_default_deployment, get_default_deployment_path,
+    initiate_session_from_manifest, update_session_with_deployment_plan,
 };
 use clarinet_files::{paths, FileAccessor, ProjectManifest, StacksNetwork, WASMFileSystemAccessor};
 use clarity::types::chainstate::{StacksAddress, Txid};
@@ -507,25 +507,6 @@ pub struct SDK {
 
 /// Extracts the contract identifier and interface from a successful execution result.
 /// Returns `None` if the result is not a contract deployment or has no interface.
-fn contract_interface_from_result(
-    result: &ExecutionResult,
-) -> Option<(QualifiedContractIdentifier, ContractInterface)> {
-    if let EvaluationResult::Contract(ref c) = result.result {
-        c.contract
-            .analysis
-            .contract_interface
-            .as_ref()
-            .map(|iface| {
-                (
-                    c.contract.analysis.contract_identifier.clone(),
-                    iface.clone(),
-                )
-            })
-    } else {
-        None
-    }
-}
-
 #[wasm_bindgen]
 impl SDK {
     #[wasm_bindgen(constructor)]
@@ -730,18 +711,24 @@ impl SDK {
         Ok(cache)
     }
 
+    async fn load_manifest(
+        &self,
+        cwd: &str,
+        manifest_path: &str,
+    ) -> Result<ProjectManifest, String> {
+        let manifest_location = paths::try_parse_path(manifest_path, Some(&PathBuf::from(cwd)))
+            .ok_or("Failed to parse manifest location")?;
+        ProjectManifest::from_file_accessor(&manifest_location, true, &*self.file_accessor).await
+    }
+
     async fn generate_deployment_plan_internal(
         &self,
         cwd: &str,
         manifest_path: &str,
     ) -> Result<DeploymentArtifacts, String> {
-        let cwd_path = PathBuf::from(cwd);
-        let manifest_location = paths::try_parse_path(manifest_path, Some(&cwd_path))
-            .ok_or("Failed to parse manifest location")?;
-        let manifest =
-            ProjectManifest::from_file_accessor(&manifest_location, true, &*self.file_accessor)
-                .await?;
-        let project_root = manifest_location
+        let manifest = self.load_manifest(cwd, manifest_path).await?;
+        let project_root = manifest
+            .location
             .parent()
             .ok_or("Failed to get parent of manifest location")?
             .to_path_buf();
@@ -758,13 +745,7 @@ impl SDK {
         )
         .await?;
 
-        if !artifacts.success {
-            let diags_digest =
-                DiagnosticsDigest::new(&artifacts.diags, &artifacts.lint_diags, &deployment);
-            if diags_digest.errors > 0 {
-                return Err(diags_digest.message);
-            }
-        }
+        DiagnosticsDigest::check(&artifacts, &deployment)?;
 
         if self
             .file_accessor
@@ -837,11 +818,7 @@ impl SDK {
         manifest_path: &str,
         api_base_url: Option<String>,
     ) -> Result<ProjectContracts, String> {
-        let manifest_location = paths::try_parse_path(manifest_path, Some(&PathBuf::from(cwd)))
-            .ok_or("Failed to parse manifest location")?;
-        let manifest =
-            ProjectManifest::from_file_accessor(&manifest_location, true, &*self.file_accessor)
-                .await?;
+        let manifest = self.load_manifest(cwd, manifest_path).await?;
         let api_base_url = api_base_url.as_deref().or(self.api_base_url.as_deref());
         let contracts =
             list_project_contracts(&manifest, Some(&*self.file_accessor), api_base_url).await?;

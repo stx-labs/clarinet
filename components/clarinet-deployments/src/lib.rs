@@ -18,6 +18,7 @@ use clarinet_defaults::DEFAULT_EPOCH;
 use clarinet_files::{paths, FileAccessor, NetworkManifest, ProjectManifest, StacksNetwork};
 use clarity::types::StacksEpochId;
 use clarity::util::hash::Sha256Sum;
+use clarity::vm::analysis::contract_interface_builder::ContractInterface;
 use clarity::vm::ast::ContractAST;
 use clarity::vm::diagnostic::Diagnostic;
 use clarity::vm::types::{PrincipalData, QualifiedContractIdentifier};
@@ -263,6 +264,21 @@ pub fn setup_session_with_deployment(
     }
 }
 
+/// The account that publishes the contracts with no deployer of their own.
+pub(crate) const DEFAULT_DEPLOYER: &str = "deployer";
+
+/// The interface of the contract that `result` published, if it published one.
+pub fn contract_interface_from_result(
+    result: &ExecutionResult,
+) -> Option<(QualifiedContractIdentifier, ContractInterface)> {
+    let EvaluationResult::Contract(contract) = &result.result else {
+        return None;
+    };
+    let analysis = &contract.contract.analysis;
+    let interface = analysis.contract_interface.clone()?;
+    Some((analysis.contract_identifier.clone(), interface))
+}
+
 pub fn session_settings_from_manifest(manifest: &ProjectManifest) -> SessionSettings {
     SessionSettings {
         repl_settings: manifest.repl_settings.clone(),
@@ -295,7 +311,7 @@ fn update_session_with_genesis_accounts(
                 wallet.address.clone().into(),
                 wallet.balance.try_into().unwrap(),
             );
-            if wallet.name == "deployer" {
+            if wallet.name == DEFAULT_DEPLOYER {
                 session.set_tx_sender(&wallet.address.to_string());
             }
         }
@@ -845,7 +861,7 @@ pub async fn generate_default_deployment_with_cache(
 
     let deployment_fee_rate = network_manifest.network.deployment_fee_rate;
 
-    let Some(default_deployer) = network_manifest.accounts.get("deployer") else {
+    let Some(default_deployer) = network_manifest.accounts.get(DEFAULT_DEPLOYER) else {
         return Err("unable to retrieve default deployer account".to_string());
     };
     let Ok(default_deployer_address) =

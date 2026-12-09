@@ -7,7 +7,6 @@ use clarinet_files::{FileAccessor, NetworkManifest, ProjectManifest, StacksNetwo
 use clarity::boot_util::boot_code_id;
 use clarity::vm::analysis::contract_interface_builder::ContractInterface;
 use clarity::vm::types::{QualifiedContractIdentifier, StandardPrincipalData};
-use clarity::vm::EvaluationResult;
 use clarity_repl::analysis::ast_dependency_detector::DependencySet;
 use clarity_repl::repl::boot::{remap_mainnet_boot_contract_id, BOOT_TESTNET_PRINCIPAL};
 use clarity_repl::repl::ContractDeployer;
@@ -18,11 +17,9 @@ use crate::contract_remaps::{resolve_contract_remaps, use_testnet_requirement_in
 use crate::diagnostic_digest::DiagnosticsDigest;
 use crate::types::{ContractRemaps, DeploymentGenerationArtifacts, DeploymentSpecification};
 use crate::{
-    dependency_closure, generate_default_deployment, listed_requirements, needed_on_testnet,
-    setup_session_with_deployment,
+    contract_interface_from_result, dependency_closure, generate_default_deployment,
+    listed_requirements, needed_on_testnet, setup_session_with_deployment, DEFAULT_DEPLOYER,
 };
-
-const DEFAULT_DEPLOYER: &str = "deployer";
 
 #[derive(Serialize, Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 #[serde(rename_all = "lowercase")]
@@ -98,7 +95,6 @@ pub async fn list_project_contracts(
     let Analysis {
         deployment,
         interfaces,
-        boot_contracts,
         ..
     } = on_chain;
     let mut contracts: Vec<_> = interfaces
@@ -123,11 +119,9 @@ pub async fn list_project_contracts(
                 (ContractKind::Boot, origin)
             } else if requirements.contains(&contract_id) {
                 (ContractKind::Requirement, Origin::Dependency)
-            } else if boot_contracts.contains(&contract_id) {
+            } else {
                 // The sBTC contracts, which simnet loads with the boot contracts.
                 (ContractKind::Boot, Origin::Dependency)
-            } else {
-                return None;
             };
             let id_on = |network: &NetworkContracts| {
                 network
@@ -162,8 +156,6 @@ struct Analysis {
     deployment: DeploymentSpecification,
     dependencies: BTreeMap<QualifiedContractIdentifier, DependencySet>,
     interfaces: BTreeMap<QualifiedContractIdentifier, ContractInterface>,
-    /// The contracts that the session loaded by itself.
-    boot_contracts: BTreeSet<QualifiedContractIdentifier>,
     found_env_simnet: bool,
 }
 
@@ -183,7 +175,7 @@ impl Analysis {
             environment,
         )
         .await?;
-        check_diagnostics(&generated, &deployment)?;
+        DiagnosticsDigest::check(&generated, &deployment)?;
 
         let analyzed = setup_session_with_deployment(
             manifest,
@@ -192,20 +184,15 @@ impl Analysis {
             false,
             environment,
         );
-        check_diagnostics(&analyzed, &deployment)?;
+        DiagnosticsDigest::check(&analyzed, &deployment)?;
 
         let DeploymentGenerationArtifacts {
             session, analysis, ..
         } = analyzed;
-        let boot_interfaces = session.boot_contracts.iter().filter_map(|(id, result)| {
-            let EvaluationResult::Contract(contract) =
-                &result.as_ref().ok()?.execution_result.result
-            else {
-                return None;
-            };
-            let interface = contract.contract.analysis.contract_interface.clone()?;
-            Some((id.clone(), interface))
-        });
+        let boot_interfaces = session
+            .boot_contracts
+            .values()
+            .filter_map(|result| contract_interface_from_result(result.as_ref().ok()?));
         let deployed_interfaces = analysis
             .into_iter()
             .filter_map(|(id, analysis)| Some((id, analysis.contract_interface?)));
@@ -215,24 +202,9 @@ impl Analysis {
             deployment,
             dependencies: generated.deps,
             interfaces,
-            boot_contracts: session.boot_contracts.keys().cloned().collect(),
             found_env_simnet,
         })
     }
-}
-
-fn check_diagnostics(
-    artifacts: &DeploymentGenerationArtifacts,
-    deployment: &DeploymentSpecification,
-) -> Result<(), String> {
-    if artifacts.success {
-        return Ok(());
-    }
-    let digest = DiagnosticsDigest::new(&artifacts.diags, &artifacts.lint_diags, deployment);
-    if digest.errors > 0 {
-        return Err(digest.message);
-    }
-    Ok(())
 }
 
 /// What decides the id of a contract on the on-chain networks.
@@ -315,169 +287,5 @@ impl NetworkContracts {
                 StacksNetwork::Simnet => Some(simnet_id.clone()),
             }),
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use clarity::vm::types::PrincipalData;
-
-    use super::*;
-
-    const DEPLOYER: &str = "ST1PQHQKV0RJXZFY1DGX8MNSNYVE3VGZJSRTPGZGM";
-    const WALLET_1: &str = "ST1SJ3DTE5DN7X54YDH5D64R3BCB6A2AG2ZQ8YPD5";
-    const MAINNET_REQUIREMENT: &str = "SP2PABAF9FTAJYNFZH93XENAJ8FVY99RRM50D2JG9.nft-trait";
-    const TESTNET_REQUIREMENT: &str = "ST1NXBK3K5YYMD6FD41MVNP3JS1GABZ8TRVX023PT.nft-trait";
-    const REMAPPED_REQUIREMENT: &str = "ST3QFME3CANQFQNR86TYVKQYCFT7QX4PRXM1V9W6H.nft-trait";
-
-    fn id(contract_id: &str) -> QualifiedContractIdentifier {
-        QualifiedContractIdentifier::parse(contract_id).unwrap()
-    }
-
-    fn network(network: StacksNetwork, accounts: &[(&str, &str)]) -> NetworkContracts {
-        NetworkContracts {
-            network,
-            accounts: accounts
-                .iter()
-                .map(|(name, address)| {
-                    let address = PrincipalData::parse_standard_principal(address).unwrap();
-                    (name.to_string(), address)
-                })
-                .collect(),
-            remaps: ContractRemaps::default(),
-            published_requirements: BTreeSet::new(),
-        }
-    }
-
-    fn resolved(network: &NetworkContracts, simnet_id: &str, origin: &Origin) -> Option<String> {
-        network
-            .contract_id(&id(simnet_id), origin)
-            .map(|contract_id| contract_id.to_string())
-    }
-
-    #[test]
-    fn project_contract_follows_its_deployer_account() {
-        let simnet_id = format!("{DEPLOYER}.counter");
-        let default_deployer = Origin::Project(&ContractDeployer::DefaultDeployer);
-        let labeled_deployer = ContractDeployer::LabeledDeployer("wallet_1".into());
-        let labeled_deployer = Origin::Project(&labeled_deployer);
-
-        let testnet = network(
-            StacksNetwork::Testnet,
-            &[("deployer", DEPLOYER), ("wallet_1", WALLET_1)],
-        );
-        assert_eq!(
-            resolved(&testnet, &simnet_id, &default_deployer),
-            Some(format!("{DEPLOYER}.counter"))
-        );
-        assert_eq!(
-            resolved(&testnet, &simnet_id, &labeled_deployer),
-            Some(format!("{WALLET_1}.counter"))
-        );
-
-        let without_accounts = network(StacksNetwork::Mainnet, &[]);
-        assert_eq!(
-            resolved(&without_accounts, &simnet_id, &default_deployer),
-            None
-        );
-        assert_eq!(
-            resolved(&without_accounts, &simnet_id, &labeled_deployer),
-            None
-        );
-    }
-
-    #[test]
-    fn boot_contract_uses_the_boot_principal_of_the_network() {
-        let simnet_id = "ST000000000000000000002AMW42H.pox-4";
-        for stacks_network in [StacksNetwork::Devnet, StacksNetwork::Testnet] {
-            assert_eq!(
-                resolved(&network(stacks_network, &[]), simnet_id, &Origin::Boot).as_deref(),
-                Some(simnet_id)
-            );
-        }
-        assert_eq!(
-            resolved(
-                &network(StacksNetwork::Mainnet, &[]),
-                simnet_id,
-                &Origin::Boot
-            )
-            .as_deref(),
-            Some("SP000000000000000000002Q6VF78.pox-4")
-        );
-    }
-
-    #[test]
-    fn requirement_is_republished_on_devnet() {
-        let devnet = network(StacksNetwork::Devnet, &[("deployer", DEPLOYER)]);
-        for requirement in [MAINNET_REQUIREMENT, TESTNET_REQUIREMENT] {
-            assert_eq!(
-                resolved(&devnet, requirement, &Origin::Dependency),
-                Some(format!("{DEPLOYER}.nft-trait"))
-            );
-        }
-    }
-
-    #[test]
-    fn requirement_on_testnet_is_remapped_or_published() {
-        let mut testnet = network(StacksNetwork::Testnet, &[("deployer", DEPLOYER)]);
-        assert_eq!(
-            resolved(&testnet, MAINNET_REQUIREMENT, &Origin::Dependency),
-            None,
-            "a requirement that the plan does not publish has no testnet id"
-        );
-
-        testnet
-            .published_requirements
-            .insert(id(MAINNET_REQUIREMENT));
-        assert_eq!(
-            resolved(&testnet, MAINNET_REQUIREMENT, &Origin::Dependency),
-            Some(format!("{DEPLOYER}.nft-trait"))
-        );
-
-        testnet
-            .remaps
-            .insert_str(MAINNET_REQUIREMENT, REMAPPED_REQUIREMENT)
-            .unwrap();
-        assert_eq!(
-            resolved(&testnet, MAINNET_REQUIREMENT, &Origin::Dependency).as_deref(),
-            Some(REMAPPED_REQUIREMENT)
-        );
-    }
-
-    #[test]
-    fn published_requirement_needs_a_known_deployer() {
-        for stacks_network in [StacksNetwork::Devnet, StacksNetwork::Testnet] {
-            let mut network = network(stacks_network, &[]);
-            network
-                .published_requirements
-                .insert(id(MAINNET_REQUIREMENT));
-            assert_eq!(
-                resolved(&network, MAINNET_REQUIREMENT, &Origin::Dependency),
-                None
-            );
-        }
-    }
-
-    #[test]
-    fn requirement_on_mainnet_is_used_in_place_or_remapped() {
-        let mut mainnet = network(StacksNetwork::Mainnet, &[("deployer", DEPLOYER)]);
-        assert_eq!(
-            resolved(&mainnet, MAINNET_REQUIREMENT, &Origin::Dependency).as_deref(),
-            Some(MAINNET_REQUIREMENT)
-        );
-        assert_eq!(
-            resolved(&mainnet, TESTNET_REQUIREMENT, &Origin::Dependency),
-            None,
-            "a testnet contract has no mainnet id of its own"
-        );
-
-        mainnet
-            .remaps
-            .insert_str(TESTNET_REQUIREMENT, MAINNET_REQUIREMENT)
-            .unwrap();
-        assert_eq!(
-            resolved(&mainnet, TESTNET_REQUIREMENT, &Origin::Dependency).as_deref(),
-            Some(MAINNET_REQUIREMENT)
-        );
     }
 }

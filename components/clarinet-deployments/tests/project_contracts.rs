@@ -28,6 +28,15 @@ const TESTNET_NFT_TRAIT: &str = "ST1NXBK3K5YYMD6FD41MVNP3JS1GABZ8TRVX023PT.nft-t
 
 const REQUIREMENT_SOURCE: &str = "(define-read-only (get-one) (ok u1))";
 
+const NFT_WRAPPER: &str = "SP2PABAF9FTAJYNFZH93XENAJ8FVY99RRM50D2JG9.nft-wrapper";
+const TESTNET_NFT_WRAPPER: &str = "ST1NXBK3K5YYMD6FD41MVNP3JS1GABZ8TRVX023PT.nft-wrapper";
+const NFT_WRAPPER_SOURCE: &str = indoc! {"
+    (define-read-only (get-wrapped)
+      (contract-call? 'SP2PABAF9FTAJYNFZH93XENAJ8FVY99RRM50D2JG9.nft-trait get-one))
+"};
+
+const WALLET_1_DERIVATION: &str = "m/44'/5757'/0'/0/1";
+
 const PLAIN_SETTINGS: &[&str] = &["Devnet", "Testnet", "Mainnet"];
 
 const APP_CALLING_NFT_TRAIT: &str = indoc! {"
@@ -50,6 +59,8 @@ const APP_WITH_SIMNET_CODE: &str = indoc! {"
 "};
 
 const APP_WITHOUT_SIMNET_CODE: &str = "(define-read-only (get-two) (ok u2))";
+
+const APP_FAILING_ANALYSIS: &str = "(define-read-only (get-sum) (ok (+ u1 true)))";
 
 const APP_CALLING_NFT_TRAIT_AND_SBTC: &str = indoc! {"
     (define-read-only (get-one)
@@ -123,8 +134,12 @@ impl Project {
         ProjectManifest::from_location(&self.dir.path().join("Clarinet.toml"), false).unwrap()
     }
 
+    async fn try_list(&self, server: &ServerGuard) -> Result<Vec<ProjectContract>, String> {
+        list_project_contracts(&self.manifest(), None, Some(&server.url())).await
+    }
+
     async fn list(&self, server: &ServerGuard) -> Vec<ProjectContract> {
-        list_project_contracts(&self.manifest(), None, Some(&server.url()))
+        self.try_list(server)
             .await
             .expect("project contracts should be listed")
     }
@@ -171,10 +186,11 @@ impl Project {
     }
 }
 
-/// Serve `REQUIREMENT_SOURCE` for each of `contract_ids` from a mock API.
-async fn mock_contracts(contract_ids: &[&str]) -> ServerGuard {
+/// Serve each of the `contracts`, given as `(contract_id, source)`, from a
+/// mock API.
+async fn mock_api(contracts: &[(&str, &str)]) -> ServerGuard {
     let mut server = Server::new_async().await;
-    for contract_id in contract_ids {
+    for (contract_id, source) in contracts {
         server
             .mock(
                 "GET",
@@ -184,7 +200,7 @@ async fn mock_contracts(contract_ids: &[&str]) -> ServerGuard {
             .with_header("content-type", "application/json")
             .with_body(
                 serde_json::json!({
-                    "source_code": REQUIREMENT_SOURCE,
+                    "source_code": source,
                     // An epoch 3.0 height on mainnet.
                     "block": { "height": 175232 },
                     "clarity_version": 3
@@ -197,13 +213,59 @@ async fn mock_contracts(contract_ids: &[&str]) -> ServerGuard {
     server
 }
 
-fn mainnet_deployer() -> String {
-    let (address, _, _) = compute_addresses(
-        TEST_MNEMONIC,
-        DEFAULT_DERIVATION_PATH,
-        &StacksNetwork::Mainnet.get_networks(),
-    );
+/// Serve `REQUIREMENT_SOURCE` for each of `contract_ids` from a mock API.
+async fn mock_contracts(contract_ids: &[&str]) -> ServerGuard {
+    let contracts: Vec<_> = contract_ids
+        .iter()
+        .map(|contract_id| (*contract_id, REQUIREMENT_SOURCE))
+        .collect();
+    mock_api(&contracts).await
+}
+
+fn address(derivation: &str, network: &StacksNetwork) -> String {
+    let (address, _, _) = compute_addresses(TEST_MNEMONIC, derivation, &network.get_networks());
     address
+}
+
+fn mainnet_deployer() -> String {
+    address(DEFAULT_DERIVATION_PATH, &StacksNetwork::Mainnet)
+}
+
+/// The ids of the listing are the ones of the plan generated for each
+/// on-chain network, and the project publishes the same contracts in both.
+async fn assert_ids_agree_with_plans(
+    project: &Project,
+    contracts: &[ProjectContract],
+    server: &ServerGuard,
+) {
+    for (network, deployer) in [
+        (StacksNetwork::Devnet, DEPLOYER.to_string()),
+        (StacksNetwork::Testnet, DEPLOYER.to_string()),
+        (StacksNetwork::Mainnet, mainnet_deployer()),
+    ] {
+        let plan_ids = project.plan_ids(&network, server).await;
+        assert!(!plan_ids.is_empty(), "{network:?}");
+
+        for (simnet_id, plan_id) in &plan_ids {
+            assert_eq!(
+                id_on(find(contracts, simnet_id), &network),
+                Some(plan_id.as_str()),
+                "{simnet_id} on {network:?}"
+            );
+        }
+        for contract in contracts {
+            let published_by_the_project = id_on(contract, &network)
+                .is_some_and(|contract_id| contract_id.starts_with(&deployer));
+            assert_eq!(
+                published_by_the_project,
+                plan_ids
+                    .get(&contract.contract_id.simnet)
+                    .is_some_and(|plan_id| plan_id.starts_with(&deployer)),
+                "{} on {network:?}",
+                contract.contract_id.simnet
+            );
+        }
+    }
 }
 
 fn find<'a>(contracts: &'a [ProjectContract], simnet_id: &str) -> &'a ProjectContract {
@@ -326,34 +388,138 @@ async fn ids_agree_with_the_generated_plan_of_each_network() {
     let sbtc_token = find(&contracts, &format!("{SBTC_MAINNET_DEPLOYER}.sbtc-token"));
     assert_eq!(sbtc_token.kind, ContractKind::Requirement);
 
-    for (network, deployer) in [
-        (StacksNetwork::Devnet, DEPLOYER.to_string()),
-        (StacksNetwork::Testnet, DEPLOYER.to_string()),
-        (StacksNetwork::Mainnet, mainnet_deployer()),
-    ] {
-        let plan_ids = project.plan_ids(&network, &server).await;
-        assert!(!plan_ids.is_empty(), "{network:?}");
+    assert_ids_agree_with_plans(&project, &contracts, &server).await;
+}
 
-        for (simnet_id, plan_id) in &plan_ids {
-            assert_eq!(
-                id_on(find(&contracts, simnet_id), &network),
-                Some(plan_id.as_str()),
-                "{simnet_id} on {network:?}"
-            );
-        }
-        for contract in &contracts {
-            let published_by_the_project = id_on(contract, &network)
-                .is_some_and(|contract_id| contract_id.starts_with(&deployer));
-            assert_eq!(
-                published_by_the_project,
-                plan_ids
-                    .get(&contract.contract_id.simnet)
-                    .is_some_and(|plan_id| plan_id.starts_with(&deployer)),
-                "{} on {network:?}",
-                contract.contract_id.simnet
-            );
-        }
-    }
+#[tokio::test]
+async fn requirement_of_a_requirement_is_listed_as_one() {
+    let project = Project::new(
+        &formatdoc! {r#"
+            [[project.requirements]]
+            contract_id = "{NFT_WRAPPER}"
+        "#},
+        &[("app", APP_WITHOUT_SIMNET_CODE)],
+        PLAIN_SETTINGS,
+    );
+    let server = mock_api(&[
+        (NFT_WRAPPER, NFT_WRAPPER_SOURCE),
+        (NFT_TRAIT, REQUIREMENT_SOURCE),
+    ])
+    .await;
+    let contracts = project.list(&server).await;
+
+    let dependency = find(&contracts, NFT_TRAIT);
+    assert_eq!(dependency.kind, ContractKind::Requirement);
+    assert_eq!(
+        dependency.contract_id.testnet,
+        Some(format!("{DEPLOYER}.nft-trait"))
+    );
+    assert_eq!(dependency.contract_id.mainnet.as_deref(), Some(NFT_TRAIT));
+
+    assert_ids_agree_with_plans(&project, &contracts, &server).await;
+}
+
+#[tokio::test]
+async fn requirement_that_only_a_remapped_one_needs_is_not_on_testnet() {
+    let project = Project::new(
+        &formatdoc! {r#"
+            [[project.requirements]]
+            contract_id = "{NFT_WRAPPER}"
+
+            [remaps]
+            "{NFT_WRAPPER}" = {{ testnet = "{TESTNET_NFT_WRAPPER}" }}
+        "#},
+        &[("app", APP_WITHOUT_SIMNET_CODE)],
+        PLAIN_SETTINGS,
+    );
+    let server = mock_api(&[
+        (NFT_WRAPPER, NFT_WRAPPER_SOURCE),
+        (NFT_TRAIT, REQUIREMENT_SOURCE),
+    ])
+    .await;
+    let contracts = project.list(&server).await;
+
+    let wrapper = find(&contracts, NFT_WRAPPER);
+    assert_eq!(
+        wrapper.contract_id.testnet.as_deref(),
+        Some(TESTNET_NFT_WRAPPER)
+    );
+    let dependency = find(&contracts, NFT_TRAIT);
+    assert_eq!(dependency.contract_id.testnet, None);
+    assert_eq!(
+        dependency.contract_id.devnet,
+        Some(format!("{DEPLOYER}.nft-trait"))
+    );
+
+    assert_ids_agree_with_plans(&project, &contracts, &server).await;
+}
+
+#[tokio::test]
+async fn project_contract_follows_the_deployer_of_its_manifest_entry() {
+    let project = Project::new(
+        indoc! {r#"
+            [contracts.labelled]
+            path = "contracts/labelled.clar"
+            deployer = "wallet_1"
+            clarity_version = 4
+            epoch = 3.3
+        "#},
+        &[],
+        &["Mainnet"],
+    );
+    let root = project.dir.path();
+    fs::write(
+        root.join("contracts/labelled.clar"),
+        APP_WITHOUT_SIMNET_CODE,
+    )
+    .unwrap();
+    let with_wallet_1 = formatdoc! {r#"
+        mnemonic = "{TEST_MNEMONIC}"
+
+        [accounts.wallet_1]
+        mnemonic = "{TEST_MNEMONIC}"
+        derivation = "{WALLET_1_DERIVATION}"
+    "#};
+    project.write_settings("Devnet", &with_wallet_1);
+    project.write_settings("Testnet", &with_wallet_1);
+    let server = mock_contracts(&[]).await;
+    let contracts = project.list(&server).await;
+
+    let wallet_1 = address(WALLET_1_DERIVATION, &StacksNetwork::Testnet);
+    assert_ne!(wallet_1, DEPLOYER);
+    let labelled = find(&contracts, &format!("{wallet_1}.labelled"));
+    assert_eq!(labelled.kind, ContractKind::Project);
+    assert_eq!(
+        labelled.contract_id.devnet,
+        Some(format!("{wallet_1}.labelled"))
+    );
+    assert_eq!(
+        labelled.contract_id.testnet,
+        Some(format!("{wallet_1}.labelled"))
+    );
+    assert_eq!(
+        labelled.contract_id.mainnet, None,
+        "Mainnet.toml has no wallet_1 account"
+    );
+}
+
+#[tokio::test]
+async fn contract_that_fails_analysis_is_an_error() {
+    let project = Project::new("", &[("app", APP_FAILING_ANALYSIS)], PLAIN_SETTINGS);
+    let server = mock_contracts(&[]).await;
+
+    let error = project.try_list(&server).await.unwrap_err();
+    assert!(error.contains("contracts/app.clar"), "{error}");
+}
+
+#[tokio::test]
+async fn settings_file_that_does_not_parse_is_an_error() {
+    let project = Project::new("", &[("app", APP_WITHOUT_SIMNET_CODE)], &["Devnet"]);
+    project.write_settings("Testnet", "mnemonic = \"unterminated");
+    let server = mock_contracts(&[]).await;
+
+    let error = project.try_list(&server).await.unwrap_err();
+    assert!(error.contains("Testnet.toml"), "{error}");
 }
 
 #[tokio::test]
@@ -404,6 +570,31 @@ async fn testnet_requirement_is_used_in_place_and_has_no_mainnet_id() {
         Some(TESTNET_NFT_TRAIT)
     );
     assert_eq!(requirement.contract_id.mainnet, None);
+}
+
+#[tokio::test]
+async fn testnet_requirement_remapped_on_mainnet_points_at_its_destination() {
+    let project = Project::new(
+        &formatdoc! {r#"
+            [[project.requirements]]
+            contract_id = "{TESTNET_NFT_TRAIT}"
+
+            [remaps]
+            "{TESTNET_NFT_TRAIT}" = {{ mainnet = "{NFT_TRAIT}" }}
+        "#},
+        &[],
+        PLAIN_SETTINGS,
+    );
+    let server = mock_contracts(&[TESTNET_NFT_TRAIT]).await;
+    let contracts = project.list(&server).await;
+
+    let requirement = find(&contracts, TESTNET_NFT_TRAIT);
+    assert_eq!(requirement.contract_id.mainnet.as_deref(), Some(NFT_TRAIT));
+    assert_eq!(
+        requirement.contract_id.testnet.as_deref(),
+        Some(TESTNET_NFT_TRAIT),
+        "a mainnet remap does not apply to testnet"
+    );
 }
 
 #[tokio::test]
