@@ -505,8 +505,6 @@ pub struct SDK {
     api_base_url: Option<String>,
 }
 
-/// Extracts the contract identifier and interface from a successful execution result.
-/// Returns `None` if the result is not a contract deployment or has no interface.
 #[wasm_bindgen]
 impl SDK {
     #[wasm_bindgen(constructor)]
@@ -810,7 +808,8 @@ impl SDK {
     /// their id on each network. Needs no session and leaves the current one
     /// untouched. Requirements missing from the cache are fetched from
     /// `api_base_url`, which defaults to the one of the current session, and
-    /// cached.
+    /// cached. Calling another method of this SDK before the listing resolves
+    /// throws.
     #[wasm_bindgen(js_name=getProjectContracts)]
     pub async fn get_project_contracts(
         &self,

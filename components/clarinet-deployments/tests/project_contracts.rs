@@ -91,8 +91,7 @@ impl Project {
                 formatdoc! {r#"
                     [contracts.{name}]
                     path = "contracts/{name}.clar"
-                    clarity_version = 4
-                    epoch = 3.3
+                    epoch = "latest"
                 "#}
             })
             .collect();
@@ -475,8 +474,7 @@ async fn project_contract_follows_the_deployer_of_its_manifest_entry() {
             [contracts.labelled]
             path = "contracts/labelled.clar"
             deployer = "wallet_1"
-            clarity_version = 4
-            epoch = 3.3
+            epoch = "latest"
         "#},
         &[],
         &["Mainnet"],
@@ -543,13 +541,36 @@ async fn requirement_that_fails_analysis_is_an_error() {
 }
 
 #[tokio::test]
+async fn error_names_the_failed_requirement_that_a_contract_needs() {
+    let project = Project::new(
+        &formatdoc! {r#"
+            [[project.requirements]]
+            contract_id = "{NFT_TRAIT}"
+        "#},
+        &[("app", APP_CALLING_NFT_TRAIT)],
+        PLAIN_SETTINGS,
+    );
+    let server = mock_api(&[(NFT_TRAIT, SOURCE_FAILING_ANALYSIS)]).await;
+
+    let error = project.try_list(&server).await.unwrap_err();
+    let requirement_failure = format!("{NFT_TRAIT} failed to deploy");
+    assert!(error.contains(&requirement_failure), "{error}");
+    assert!(error.contains("contracts/app.clar"), "{error}");
+}
+
+#[tokio::test]
 async fn overridden_boot_contract_that_fails_analysis_is_an_error() {
     let project = Project::overriding_boot_contract("pox-4", SOURCE_FAILING_ANALYSIS);
     let server = mock_contracts(&[]).await;
 
     let error = project.try_list(&server).await.unwrap_err();
-    let pox_4 = format!("{BOOT_TESTNET_DEPLOYER}.pox-4");
+    let pox_4 =
+        format!("{BOOT_TESTNET_DEPLOYER}.pox-4 failed to deploy on simnet:\n  - Error (line 1");
     assert!(error.contains(&pox_4), "{error}");
+    assert!(
+        !error.contains(BOOT_MAINNET_DEPLOYER),
+        "each boot contract is reported once: {error}"
+    );
 }
 
 #[tokio::test]

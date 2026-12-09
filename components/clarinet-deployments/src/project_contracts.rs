@@ -184,40 +184,45 @@ impl Analysis {
             false,
             environment,
         );
-        DiagnosticsDigest::check(&analyzed, &deployment)?;
-
-        let DeploymentGenerationArtifacts {
-            session,
-            analysis,
-            diags,
-            ..
-        } = analyzed;
 
         // The digest only reports the contracts of the project.
-        let failed_boot_contracts = session.boot_contracts.iter().filter_map(|(id, result)| {
-            let diagnostics = result.as_ref().err()?;
-            Some((id, diagnostics.iter().map(|d| &d.diagnostic).collect()))
-        });
-        let failed_plan_contracts = diags
+        let failed_boot_contracts = analyzed
+            .session
+            .boot_contracts
             .iter()
-            .filter(|(id, _)| !analysis.contains_key(id))
+            .filter(|(id, _)| remap_mainnet_boot_contract_id(id).is_none())
+            .filter_map(|(id, result)| {
+                let diagnostics = result.as_ref().err()?;
+                Some((id, diagnostics.iter().map(|d| &d.diagnostic).collect()))
+            });
+        let failed_requirements = analyzed
+            .diags
+            .iter()
+            .filter(|(id, _)| {
+                !analyzed.analysis.contains_key(id) && !deployment.contracts.contains_key(id)
+            })
             .map(|(id, diagnostics)| (id, diagnostics.iter().collect()));
-        let failures: Vec<_> = failed_boot_contracts
-            .chain(failed_plan_contracts)
+        let mut errors: Vec<_> = failed_boot_contracts
+            .chain(failed_requirements)
             .collect::<BTreeMap<_, Vec<_>>>()
             .into_iter()
             .map(|(id, diagnostics)| {
-                let messages: String = diagnostics
+                let details: String = diagnostics
                     .iter()
-                    .map(|d| format!("\n  - {}", d.message))
+                    .map(|d| format!("\n  - {}", d.to_string().trim_end()))
                     .collect();
-                format!("{id} failed to deploy on simnet:{messages}")
+                format!("{id} failed to deploy on simnet:{details}")
             })
             .collect();
-        if !failures.is_empty() {
-            return Err(failures.join("\n"));
+        // Last, as a project contract often fails for lack of one of these.
+        errors.extend(DiagnosticsDigest::check(&analyzed, &deployment).err());
+        if !errors.is_empty() {
+            return Err(errors.join("\n"));
         }
 
+        let DeploymentGenerationArtifacts {
+            session, analysis, ..
+        } = analyzed;
         let boot_interfaces = session
             .boot_contracts
             .values()
