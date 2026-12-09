@@ -296,9 +296,11 @@ mod tests {
     #[test]
     fn resolves_windows_paths_with_forward_slashes() {
         for &(location, root, expected) in WINDOWS_PATHS {
+            let path = try_parse_windows_path(location, root.map(Path::new));
+            // `Path` equality ignores `.` segments and repeated separators
             assert_eq!(
-                try_parse_windows_path(location, root.map(Path::new)),
-                Some(PathBuf::from(expected)),
+                path.as_deref().and_then(Path::to_str),
+                Some(expected),
                 "{location} in {root:?}"
             );
         }
