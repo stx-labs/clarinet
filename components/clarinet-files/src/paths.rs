@@ -50,10 +50,48 @@ fn normalize_dot_segments(path: PathBuf) -> PathBuf {
     PathBuf::from(s)
 }
 
+/// The `C:` or `//server/share` prefix of an absolute Windows path, once separators are `/`.
+#[cfg(any(target_arch = "wasm32", test))]
+fn windows_prefix(path: &str) -> Option<&str> {
+    match path.as_bytes() {
+        [drive, b':', b'/', ..] if drive.is_ascii_alphabetic() => Some(&path[..2]),
+        [b'/', b'/', ..] => Some(
+            path.match_indices('/')
+                .nth(3)
+                .map_or(path, |(i, _)| &path[..i]),
+        ),
+        _ => None,
+    }
+}
+
+/// Resolve a Windows path to one with `/` separators.
+/// wasm32 follows Unix path rules even on a Windows host: `C:\dir\file` is
+/// one relative component there, while Node.js accepts `C:/dir/file`.
+/// Returns `None` when neither the location nor the root is a Windows path.
+#[cfg(any(target_arch = "wasm32", test))]
+fn try_parse_windows_path(location_string: &str, project_root: Option<&Path>) -> Option<PathBuf> {
+    let location = location_string.replace('\\', "/");
+    if windows_prefix(&location).is_some() {
+        return Some(PathBuf::from(location));
+    }
+    let root = project_root?.to_str()?.replace('\\', "/");
+    let prefix = windows_prefix(&root)?;
+    let path = match location.strip_prefix('/') {
+        // `/dir` is rooted on the root's drive or share
+        Some(rooted) => format!("{prefix}/{rooted}"),
+        None => format!("{}/{location}", root.trim_end_matches('/')),
+    };
+    Some(normalize_dot_segments(PathBuf::from(path)))
+}
+
 /// Try to parse a location string as either a file:// URI or a plain path.
 /// If relative and `project_root` is provided, resolve against it.
 pub fn try_parse_path(location_string: &str, project_root: Option<&Path>) -> Option<PathBuf> {
     if let Some(path) = path_from_file_uri(location_string) {
+        return Some(path);
+    }
+    #[cfg(target_arch = "wasm32")]
+    if let Some(path) = try_parse_windows_path(location_string, project_root) {
         return Some(path);
     }
     let path = PathBuf::from(location_string);
@@ -182,5 +220,91 @@ pub fn path_to_url_string(path: &Path) -> Result<String, String> {
     #[cfg(target_arch = "wasm32")]
     {
         Ok(path.to_string_lossy().into_owned())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const WINDOWS_PATHS: &[(&str, Option<&str>, &str)] = &[
+        (
+            r"C:\project\Clarinet.toml",
+            Some(r"C:\cwd"),
+            "C:/project/Clarinet.toml",
+        ),
+        (
+            r"D:\project\Clarinet.toml",
+            None,
+            "D:/project/Clarinet.toml",
+        ),
+        (
+            "C:/project/Clarinet.toml",
+            Some(r"C:\cwd"),
+            "C:/project/Clarinet.toml",
+        ),
+        (
+            r"\\server\share\Clarinet.toml",
+            Some(r"C:\cwd"),
+            "//server/share/Clarinet.toml",
+        ),
+        ("./Clarinet.toml", Some(r"C:\cwd"), "C:/cwd/Clarinet.toml"),
+        (
+            r"project\Clarinet.toml",
+            Some(r"C:\cwd"),
+            "C:/cwd/project/Clarinet.toml",
+        ),
+        (
+            r"contracts\counter.clar",
+            Some("C:/project"),
+            "C:/project/contracts/counter.clar",
+        ),
+        ("Clarinet.toml", Some(r"C:\"), "C:/Clarinet.toml"),
+        (
+            "Clarinet.toml",
+            Some(r"\\server\share"),
+            "//server/share/Clarinet.toml",
+        ),
+        (
+            r"\project\Clarinet.toml",
+            Some(r"C:\cwd"),
+            "C:/project/Clarinet.toml",
+        ),
+        ("/cache", Some("D:/work/project"), "D:/cache"),
+        (
+            r"\cache",
+            Some(r"\\server\share\project"),
+            "//server/share/cache",
+        ),
+    ];
+
+    const NON_WINDOWS_PATHS: &[(&str, Option<&str>)] = &[
+        ("./Clarinet.toml", Some("/home/user/project")),
+        ("/home/user/project/Clarinet.toml", Some("/home/user")),
+        (r"odd\name.clar", Some("/home/user/project")),
+        ("contracts/counter.clar", Some("vscode-vfs://mount/project")),
+        ("Clarinet.toml", None),
+    ];
+
+    #[test]
+    fn resolves_windows_paths_with_forward_slashes() {
+        for &(location, root, expected) in WINDOWS_PATHS {
+            assert_eq!(
+                try_parse_windows_path(location, root.map(Path::new)),
+                Some(PathBuf::from(expected)),
+                "{location} in {root:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn leaves_non_windows_paths_alone() {
+        for &(location, root) in NON_WINDOWS_PATHS {
+            assert_eq!(
+                try_parse_windows_path(location, root.map(Path::new)),
+                None,
+                "{location} in {root:?}"
+            );
+        }
     }
 }

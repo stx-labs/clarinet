@@ -790,18 +790,11 @@ describe("the simnet can execute commands", () => {
   });
 });
 
-// describe("custom manifest path", () => {
-//   it("initSimnet handles absolute path", async () => {
-//     const manifestPath = path.join(process.cwd(), "tests/fixtures/Clarinet.toml");
-//     const simnet = await initSimnet(manifestPath);
-//     expect(simnet.blockHeight).toBe(3);
-//   });
-// });
-
 describe("the sdk handles multiple manifests project", () => {
   it("handle invalid project", async () => {
-    // the lsp displays paths with the unix notation, hence why we are hardcoding the contract path with `/`
-    const manifestPath = `${process.cwd()}/tests/fixtures/contracts/invalid.clar`;
+    // the sdk reports paths with `/` separators, on Windows too
+    const cwd = process.cwd().replaceAll("\\", "/");
+    const manifestPath = `${cwd}/tests/fixtures/contracts/invalid.clar`;
     const expectedErr = `error: unexpected ')'\n--> ${manifestPath}:5:2\n)) ;; extra \`)\`\n`;
 
     await expect(async () => {

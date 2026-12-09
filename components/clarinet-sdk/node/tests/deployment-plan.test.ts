@@ -47,6 +47,25 @@ describe("generate deployment plans test", async () => {
   })
 });
 
+// on Windows, these paths use `\` separators
+describe.each([
+  ["absolute", path.resolve("tests/fixtures/Clarinet.toml")],
+  ["platform-separated", path.join("tests", "fixtures", "Clarinet.toml")],
+])("with a %s manifest path", (_, manifestPath) => {
+  it("generates the deployment plan in the project", async () => {
+    expect(await generateDeployement(manifestPath)).toBe(true);
+    expect(fs.existsSync(deploymentPlanPath)).toBe(true);
+  });
+
+  it("starts a session with the project contracts", async () => {
+    const simnet = await initSimnet(manifestPath, true);
+
+    expect(fs.existsSync(deploymentPlanPath)).toBe(true);
+    const contracts = simnet.getContractsInterfaces();
+    expect(contracts.get(`${simnet.deployer}.counter`)).toBeDefined();
+  });
+});
+
 describe("initSimnet deployment plans test", async () => {
   it("simnet deployment plan is created if it does not exist", async () => {
     expect(fs.existsSync(deploymentPlanPath)).toBe(false);
