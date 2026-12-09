@@ -76,11 +76,18 @@ async fn mock_requirement(deployer: &str, contract_name: &str) -> ServerGuard {
         .with_body(
             serde_json::json!({
                 "source_code": REQUIREMENT_SOURCE,
-                "block": { "height": 175232 },
+                "bitcoin_block": { "height": 868_000 },
                 "clarity_version": 3
             })
             .to_string(),
         )
+        .create_async()
+        .await;
+    server
+        .mock("GET", "/v2/pox")
+        .with_status(200)
+        .with_header("content-type", "application/json")
+        .with_body(r#"{"epochs": [{"epoch_id": "Epoch30", "start_height": 867867}]}"#)
         .create_async()
         .await;
     server

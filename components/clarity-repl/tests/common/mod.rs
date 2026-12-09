@@ -39,6 +39,15 @@ pub fn mock_node(network_id: u32) -> (ServerGuard, ApiUrl) {
         ))
         .create();
 
+    // The block below is anchored at Bitcoin height 882262, in epoch 3.1.
+    server
+        .mock("GET", "/v2/pox")
+        .with_status(200)
+        .with_header("content-type", "application/json")
+        .with_body(r#"{"epochs": [{"epoch_id": "Epoch31", "start_height": 875000}]}"#)
+        .expect_at_least(0)
+        .create();
+
     // `Session::new` resolves the block at `initial_height`; `fetch_block_at_height`
     // unwraps, so it has to be served.
     let block = serde_json::json!({

@@ -2829,6 +2829,12 @@ mod tests {
             .with_header("content-type", "application/json")
             .with_body(REMOTE_BLOCK)
             .create();
+        let _epochs = server
+            .mock("GET", "/v2/pox")
+            .with_status(200)
+            .with_header("content-type", "application/json")
+            .with_body(r#"{"epochs": [{"epoch_id": "Epoch31", "start_height": 875000}]}"#)
+            .create();
         let _sortition = server
             .mock("GET", "/v3/sortitions/burn_height/882262")
             .with_status(200)

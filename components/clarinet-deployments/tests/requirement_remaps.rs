@@ -116,13 +116,30 @@ async fn mock_contracts(contract_ids: &[&str]) -> ServerGuard {
 
 /// Serve each `(contract_id, source)` from a mock API.
 async fn mock_contract_sources(contracts: &[(&str, &str)]) -> ServerGuard {
-    // An epoch 3.0 height on mainnet.
-    mock_contract_sources_at(contracts, 175232).await
+    // A Bitcoin height in epoch 3.0.
+    mock_contract_sources_at(contracts, 868_000).await
 }
 
-/// Serve each `(contract_id, source)` as published at `block_height`.
-async fn mock_contract_sources_at(contracts: &[(&str, &str)], block_height: u32) -> ServerGuard {
+/// Serve each `(contract_id, source)` as published at Bitcoin height
+/// `burn_height`, from a node with mainnet's epochs.
+async fn mock_contract_sources_at(contracts: &[(&str, &str)], burn_height: u32) -> ServerGuard {
     let mut server = Server::new_async().await;
+    server
+        .mock("GET", "/v2/pox")
+        .with_status(200)
+        .with_header("content-type", "application/json")
+        .with_body(
+            serde_json::json!({ "epochs": [
+                { "epoch_id": "Epoch25", "start_height": 840_360 },
+                { "epoch_id": "Epoch30", "start_height": 867_867 },
+                { "epoch_id": "Epoch31", "start_height": 875_000 },
+                { "epoch_id": "Epoch32", "start_height": 907_740 },
+                { "epoch_id": "Epoch33", "start_height": 923_222 },
+            ]})
+            .to_string(),
+        )
+        .create_async()
+        .await;
     for (contract_id, source) in contracts {
         server
             .mock(
@@ -134,7 +151,7 @@ async fn mock_contract_sources_at(contracts: &[(&str, &str)], block_height: u32)
             .with_body(
                 serde_json::json!({
                     "source_code": source,
-                    "block": { "height": block_height },
+                    "bitcoin_block": { "height": burn_height },
                     "clarity_version": 3
                 })
                 .to_string(),
@@ -538,8 +555,9 @@ async fn testnet_requirement_is_used_in_place() {
         "#},
         Some(&calls(&[TESTNET_NFT_TRAIT])),
     );
-    // An epoch 3.2 height on testnet, before the project contract's epoch.
-    let server = mock_contract_sources_at(&[(TESTNET_NFT_TRAIT, REQUIREMENT_SOURCE)], 730).await;
+    // A Bitcoin height in epoch 3.2, before the project contract's epoch.
+    let server =
+        mock_contract_sources_at(&[(TESTNET_NFT_TRAIT, REQUIREMENT_SOURCE)], 908_000).await;
 
     let deployment = project.generate(StacksNetwork::Testnet, &server).await;
 
@@ -562,10 +580,10 @@ async fn an_unlisted_testnet_dependency_is_used_in_place() {
         Some(&calls(&[WRAPPER, BASE])),
     );
     let wrapper_source = format!("{REQUIREMENT_SOURCE}\n{}", calls(&[BASE]));
-    // An epoch 3.2 height on testnet, before the project contract's epoch.
+    // A Bitcoin height in epoch 3.2, before the project contract's epoch.
     let server = mock_contract_sources_at(
         &[(WRAPPER, &wrapper_source), (BASE, REQUIREMENT_SOURCE)],
-        730,
+        908_000,
     )
     .await;
 

@@ -4,7 +4,7 @@ use clarity::types::chainstate::{
 use clarity::types::StacksEpochId;
 use clarity::vm::errors::VmExecutionError;
 use clarity_types::types::QualifiedContractIdentifier;
-use serde::de::{DeserializeOwned, Error as SerdeError};
+use serde::de::{DeserializeOwned, Error as SerdeError, IgnoredAny};
 use serde::{Deserialize, Deserializer};
 
 use crate::repl::settings::ApiUrl;
@@ -12,105 +12,69 @@ use crate::repl::settings::ApiUrl;
 pub mod context;
 pub mod fs;
 mod http_request;
-pub const MAINNET_20_START_HEIGHT: u32 = 1;
-pub const MAINNET_2_05_START_HEIGHT: u32 = 40_607;
-pub const MAINNET_21_START_HEIGHT: u32 = 99_113;
-pub const MAINNET_22_START_HEIGHT: u32 = 103_900;
-pub const MAINNET_23_START_HEIGHT: u32 = 104_359;
-pub const MAINNET_24_START_HEIGHT: u32 = 107_055;
-pub const MAINNET_25_START_HEIGHT: u32 = 147_290;
-pub const MAINNET_30_START_HEIGHT: u32 = 171_833;
-pub const MAINNET_31_START_HEIGHT: u32 = 340_555;
-pub const MAINNET_32_START_HEIGHT: u32 = 2_401_415;
-pub const MAINNET_33_START_HEIGHT: u32 = 4_717_214;
-pub const MAINNET_34_START_HEIGHT: u32 = 7_442_181;
-pub const MAINNET_40_START_HEIGHT: u32 = 8_665_568;
 
-// The krypton testnet was reset in 2026. Epoch transitions map to Bitcoin heights
-// (from sample/conf/testnet-follower-conf.toml in stacks-core):
-//   3.0 → Bitcoin 1802, 3.1 → Bitcoin 1803, 3.2 → Bitcoin 1804,
-//   3.3 → Bitcoin 1805, 3.4 → Bitcoin 1806, 4.0 → Bitcoin 2702.
-// Bitcoin 1803 had no sortition so Epoch 3.1 has no Stacks blocks; 3.1 and 3.2
-// share the same start height.
-pub const TESTNET_20_START_HEIGHT: u32 = 1;
-pub const TESTNET_2_05_START_HEIGHT: u32 = 1;
-pub const TESTNET_21_START_HEIGHT: u32 = 1;
-pub const TESTNET_22_START_HEIGHT: u32 = 1;
-pub const TESTNET_23_START_HEIGHT: u32 = 1;
-pub const TESTNET_24_START_HEIGHT: u32 = 1;
-pub const TESTNET_25_START_HEIGHT: u32 = 1;
-pub const TESTNET_30_START_HEIGHT: u32 = 727;
-pub const TESTNET_31_START_HEIGHT: u32 = 730;
-pub const TESTNET_32_START_HEIGHT: u32 = 730;
-pub const TESTNET_33_START_HEIGHT: u32 = 731;
-pub const TESTNET_34_START_HEIGHT: u32 = 732;
-pub const TESTNET_40_START_HEIGHT: u32 = 2_825;
+/// The Bitcoin height each of a network's epochs starts at.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(from = "PoxResponse")]
+pub struct EpochSchedule(Vec<EpochStart>);
 
-pub fn epoch_for_height(is_mainnet: bool, height: u32) -> StacksEpochId {
-    if is_mainnet {
-        epoch_for_mainnet_height(height)
-    } else {
-        epoch_for_testnet_height(height)
+#[derive(Clone, Debug)]
+struct EpochStart {
+    epoch: StacksEpochId,
+    burn_height: u64,
+}
+
+impl EpochSchedule {
+    /// The epoch of a Stacks block anchored to the Bitcoin block at `burn_height`.
+    pub fn epoch_at(&self, burn_height: u32) -> Option<StacksEpochId> {
+        self.0
+            .iter()
+            .rev()
+            .find(|start| start.burn_height <= u64::from(burn_height))
+            .map(|start| start.epoch)
     }
 }
 
-fn epoch_for_mainnet_height(height: u32) -> StacksEpochId {
-    if height < MAINNET_2_05_START_HEIGHT {
-        StacksEpochId::Epoch20
-    } else if height < MAINNET_21_START_HEIGHT {
-        StacksEpochId::Epoch2_05
-    } else if height < MAINNET_22_START_HEIGHT {
-        StacksEpochId::Epoch21
-    } else if height < MAINNET_23_START_HEIGHT {
-        StacksEpochId::Epoch22
-    } else if height < MAINNET_24_START_HEIGHT {
-        StacksEpochId::Epoch23
-    } else if height < MAINNET_25_START_HEIGHT {
-        StacksEpochId::Epoch24
-    } else if height < MAINNET_30_START_HEIGHT {
-        StacksEpochId::Epoch25
-    } else if height < MAINNET_31_START_HEIGHT {
-        StacksEpochId::Epoch30
-    } else if height < MAINNET_32_START_HEIGHT {
-        StacksEpochId::Epoch31
-    } else if height < MAINNET_33_START_HEIGHT {
-        StacksEpochId::Epoch32
-    } else if height < MAINNET_34_START_HEIGHT {
-        StacksEpochId::Epoch33
-    } else if height < MAINNET_40_START_HEIGHT {
-        StacksEpochId::Epoch34
-    } else {
-        StacksEpochId::Epoch40
-    }
+/// Body of `GET /v2/pox`, which lists the epochs in ascending order.
+#[derive(Deserialize)]
+struct PoxResponse {
+    epochs: Vec<PoxEpoch>,
 }
 
-fn epoch_for_testnet_height(height: u32) -> StacksEpochId {
-    if height < TESTNET_2_05_START_HEIGHT {
-        StacksEpochId::Epoch20
-    } else if height < TESTNET_21_START_HEIGHT {
-        StacksEpochId::Epoch2_05
-    } else if height < TESTNET_22_START_HEIGHT {
-        StacksEpochId::Epoch21
-    } else if height < TESTNET_23_START_HEIGHT {
-        StacksEpochId::Epoch22
-    } else if height < TESTNET_24_START_HEIGHT {
-        StacksEpochId::Epoch23
-    } else if height < TESTNET_25_START_HEIGHT {
-        StacksEpochId::Epoch24
-    } else if height < TESTNET_30_START_HEIGHT {
-        StacksEpochId::Epoch25
-    } else if height < TESTNET_31_START_HEIGHT {
-        StacksEpochId::Epoch30
-    } else if height < TESTNET_32_START_HEIGHT {
-        StacksEpochId::Epoch31
-    } else if height < TESTNET_33_START_HEIGHT {
-        StacksEpochId::Epoch32
-    } else if height < TESTNET_34_START_HEIGHT {
-        StacksEpochId::Epoch33
-    } else if height < TESTNET_40_START_HEIGHT {
-        StacksEpochId::Epoch34
-    } else {
-        StacksEpochId::Epoch40
+#[derive(Deserialize)]
+struct PoxEpoch {
+    epoch_id: PoxEpochId,
+    start_height: u64,
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum PoxEpochId {
+    Known(StacksEpochId),
+    /// An epoch added to the node after this build.
+    Unknown(IgnoredAny),
+}
+
+impl From<PoxResponse> for EpochSchedule {
+    fn from(PoxResponse { epochs }: PoxResponse) -> Self {
+        let starts = epochs
+            .into_iter()
+            .filter_map(
+                |PoxEpoch {
+                     epoch_id,
+                     start_height,
+                 }| match epoch_id {
+                    // Epoch 1.0 has no Stacks blocks. Dropping an unknown epoch runs
+                    // its blocks in the latest one this build knows.
+                    PoxEpochId::Known(StacksEpochId::Epoch10) | PoxEpochId::Unknown(_) => None,
+                    PoxEpochId::Known(epoch) => Some(EpochStart {
+                        epoch,
+                        burn_height: start_height,
+                    }),
+                },
+            )
+            .collect();
+        Self(starts)
     }
 }
 
@@ -270,6 +234,10 @@ impl HttpClient {
         self.get::<Info>("/v2/info").unwrap()
     }
 
+    pub fn fetch_epoch_schedule(&self) -> EpochSchedule {
+        self.get::<EpochSchedule>("/v2/pox").unwrap()
+    }
+
     pub fn fetch_sortition(&self, height: u32) -> Sortition {
         let url = format!("/v3/sortitions/burn_height/{height}");
         if let Ok(sortitions) = self.get::<Vec<Sortition>>(&url) {
@@ -383,6 +351,60 @@ mod tests {
         let info = client.fetch_info();
         assert_eq!(info.network_id, 1);
         assert_eq!(info.stacks_tip_height, 556946);
+    }
+
+    /// The epochs of a mainnet `/v2/pox`, trimmed to the fields that are read.
+    fn mainnet_pox_body(extra_epochs: &[(&str, u64)]) -> String {
+        let epochs = [
+            ("Epoch10", 0),
+            ("Epoch20", 666_050),
+            ("Epoch2_05", 713_000),
+            ("Epoch21", 781_551),
+            ("Epoch34", 943_333),
+            ("Epoch40", 960_230),
+            ("Epoch41", 979_500),
+        ];
+        let epochs: Vec<_> = epochs
+            .iter()
+            .chain(extra_epochs)
+            .map(|(epoch_id, start_height)| {
+                serde_json::json!({ "epoch_id": epoch_id, "start_height": start_height })
+            })
+            .collect();
+        serde_json::json!({ "contract_id": "SP000000000000000000002Q6VF78.pox-5", "epochs": epochs })
+            .to_string()
+    }
+
+    #[test]
+    fn fetch_epoch_schedule_maps_bitcoin_heights_to_epochs() {
+        let mut server = mockito::Server::new();
+        server
+            .mock("GET", "/v2/pox")
+            .with_status(200)
+            .with_header("content-type", "application/json")
+            .with_body(mainnet_pox_body(&[]))
+            .create();
+
+        let schedule = HttpClient::new(ApiUrl(server.url())).fetch_epoch_schedule();
+
+        let epoch_at = |burn_height| schedule.epoch_at(burn_height);
+        assert_eq!(epoch_at(666_049), None);
+        assert_eq!(epoch_at(666_050), Some(StacksEpochId::Epoch20));
+        assert_eq!(epoch_at(712_999), Some(StacksEpochId::Epoch20));
+        assert_eq!(epoch_at(713_000), Some(StacksEpochId::Epoch2_05));
+        assert_eq!(epoch_at(960_229), Some(StacksEpochId::Epoch34));
+        assert_eq!(epoch_at(960_230), Some(StacksEpochId::Epoch40));
+        assert_eq!(epoch_at(979_500), Some(StacksEpochId::Epoch41));
+        assert_eq!(epoch_at(u32::MAX), Some(StacksEpochId::Epoch41));
+    }
+
+    #[test]
+    fn an_epoch_unknown_to_this_build_runs_in_the_latest_known_one() {
+        let body = mainnet_pox_body(&[("Epoch99", 1_000_000)]);
+
+        let schedule: EpochSchedule = serde_json::from_str(&body).unwrap();
+
+        assert_eq!(schedule.epoch_at(1_000_000), Some(StacksEpochId::Epoch41));
     }
 
     #[test]

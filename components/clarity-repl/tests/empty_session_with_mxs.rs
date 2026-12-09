@@ -62,7 +62,7 @@ fn init_mainnet_session(initial_height: u32) -> Session {
 
 #[test]
 fn it_starts_in_the_right_epoch() {
-    // height 42000 is in Epoch 4.0 on the new krypton testnet (Epoch 4.0 starts at ~2825)
+    // height 42000 is in Epoch 4.0 on the new krypton testnet
     let session = init_testnet_session(42000);
     assert_eq!(
         session.interpreter.datastore.get_current_epoch(),

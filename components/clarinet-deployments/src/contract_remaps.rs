@@ -235,7 +235,7 @@ mod tests {
                 "/extended/v3/smart-contracts/ST1PQHQKV0RJXZFY1DGX8MNSNYVE3VGZJSRTPGZGM.other?include=source_code",
             )
             .with_status(200)
-            .with_body(r#"{"source_code": "(define-read-only (b) u2)", "block": {"height": 1}}"#)
+            .with_body(r#"{"source_code": "(define-read-only (b) u2)", "bitcoin_block": {"height": 1}}"#)
             .create_async()
             .await;
         server
@@ -244,7 +244,7 @@ mod tests {
                 "/extended/v3/smart-contracts/ST1PQHQKV0RJXZFY1DGX8MNSNYVE3VGZJSRTPGZGM.same?include=source_code",
             )
             .with_status(200)
-            .with_body(r#"{"source_code": "(define-read-only (a) u1)", "block": {"height": 1}}"#)
+            .with_body(r#"{"source_code": "(define-read-only (a) u1)", "bitcoin_block": {"height": 1}}"#)
             .create_async()
             .await;
 
@@ -326,7 +326,7 @@ mod tests {
             .with_body(
                 serde_json::json!({
                     "source_code": "(contract-call? 'ST1PQHQKV0RJXZFY1DGX8MNSNYVE3VGZJSRTPGZGM.base f)",
-                    "block": { "height": 1 }
+                    "bitcoin_block": { "height": 1 }
                 })
                 .to_string(),
             )
