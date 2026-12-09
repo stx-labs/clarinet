@@ -333,6 +333,59 @@ mod tests {
         mock.assert_async().await;
     }
 
+    /// The error from retrieving the test contract when `/v2/pox` answers
+    /// with `status` and `body`.
+    async fn retrieve_error_with_pox(status: usize, body: &str) -> String {
+        let mut server = Server::new_async().await;
+        server
+            .mock("GET", contract_path().as_str())
+            .with_status(200)
+            .with_header("content-type", "application/json")
+            .with_body(contract_body())
+            .create_async()
+            .await;
+        server
+            .mock("GET", "/v2/pox")
+            .with_status(status)
+            .with_body(body)
+            .create_async()
+            .await;
+        let cache_dir = tempfile::tempdir().unwrap();
+        let contract_id =
+            QualifiedContractIdentifier::parse(&format!("{TEST_DEPLOYER}.{TEST_CONTRACT_NAME}"))
+                .unwrap();
+
+        retrieve_contract(
+            &contract_id,
+            cache_dir.path(),
+            &None,
+            Some(&server.url()),
+            &mut EpochSchedules::default(),
+        )
+        .await
+        .unwrap_err()
+    }
+
+    #[tokio::test]
+    async fn an_unusable_epoch_schedule_fails_the_requirement() {
+        let unavailable = retrieve_error_with_pox(404, "").await;
+        assert!(
+            unavailable.contains("Unable to retrieve epochs"),
+            "{unavailable}"
+        );
+
+        let malformed = retrieve_error_with_pox(200, "{}").await;
+        assert!(malformed.contains("Unable to parse epochs"), "{malformed}");
+
+        // `contract_body` is published before this epoch starts.
+        let only_later_epoch = r#"{"epochs": [{"epoch_id": "Epoch31", "start_height": 875000}]}"#;
+        let no_epoch = retrieve_error_with_pox(200, only_later_epoch).await;
+        assert!(
+            no_epoch.contains("No Stacks epoch at Bitcoin height 868000"),
+            "{no_epoch}"
+        );
+    }
+
     #[tokio::test]
     async fn requirements_of_one_plan_share_the_epoch_schedule() {
         let mut server = Server::new_async().await;
