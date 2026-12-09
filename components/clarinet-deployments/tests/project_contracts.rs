@@ -60,7 +60,7 @@ const APP_WITH_SIMNET_CODE: &str = indoc! {"
 
 const APP_WITHOUT_SIMNET_CODE: &str = "(define-read-only (get-two) (ok u2))";
 
-const APP_FAILING_ANALYSIS: &str = "(define-read-only (get-sum) (ok (+ u1 true)))";
+const SOURCE_FAILING_ANALYSIS: &str = "(define-read-only (get-sum) (ok (+ u1 true)))";
 
 const APP_CALLING_NFT_TRAIT_AND_SBTC: &str = indoc! {"
     (define-read-only (get-one)
@@ -505,11 +505,49 @@ async fn project_contract_follows_the_deployer_of_its_manifest_entry() {
 
 #[tokio::test]
 async fn contract_that_fails_analysis_is_an_error() {
-    let project = Project::new("", &[("app", APP_FAILING_ANALYSIS)], PLAIN_SETTINGS);
+    let project = Project::new("", &[("app", SOURCE_FAILING_ANALYSIS)], PLAIN_SETTINGS);
     let server = mock_contracts(&[]).await;
 
     let error = project.try_list(&server).await.unwrap_err();
     assert!(error.contains("contracts/app.clar"), "{error}");
+}
+
+#[tokio::test]
+async fn requirement_that_fails_analysis_is_an_error() {
+    let project = Project::new(
+        &formatdoc! {r#"
+            [[project.requirements]]
+            contract_id = "{NFT_TRAIT}"
+        "#},
+        &[("app", APP_WITHOUT_SIMNET_CODE)],
+        PLAIN_SETTINGS,
+    );
+    let server = mock_api(&[(NFT_TRAIT, SOURCE_FAILING_ANALYSIS)]).await;
+
+    let error = project.try_list(&server).await.unwrap_err();
+    assert!(error.contains(NFT_TRAIT), "{error}");
+}
+
+#[tokio::test]
+async fn overridden_boot_contract_that_fails_analysis_is_an_error() {
+    let project = Project::new(
+        indoc! {r#"
+            [project.override_boot_contracts_source]
+            pox-4 = "pox-4.clar"
+        "#},
+        &[("app", APP_WITHOUT_SIMNET_CODE)],
+        PLAIN_SETTINGS,
+    );
+    fs::write(
+        project.dir.path().join("pox-4.clar"),
+        SOURCE_FAILING_ANALYSIS,
+    )
+    .unwrap();
+    let server = mock_contracts(&[]).await;
+
+    let error = project.try_list(&server).await.unwrap_err();
+    let pox_4 = format!("{BOOT_TESTNET_DEPLOYER}.pox-4");
+    assert!(error.contains(&pox_4), "{error}");
 }
 
 #[tokio::test]
@@ -630,21 +668,28 @@ async fn overridden_boot_contract_is_only_on_simnet() {
     let project = Project::new(
         indoc! {r#"
             [project.override_boot_contracts_source]
-            pox-4 = "pox-4.clar"
+            signers-voting = "signers-voting.clar"
         "#},
         &[],
         PLAIN_SETTINGS,
     );
-    fs::write(project.dir.path().join("pox-4.clar"), REQUIREMENT_SOURCE).unwrap();
+    fs::write(
+        project.dir.path().join("signers-voting.clar"),
+        REQUIREMENT_SOURCE,
+    )
+    .unwrap();
     let server = mock_contracts(&[]).await;
     let contracts = project.list(&server).await;
 
-    let pox_4 = find(&contracts, &format!("{BOOT_TESTNET_DEPLOYER}.pox-4"));
-    assert_eq!(pox_4.kind, ContractKind::Boot);
-    assert_eq!(function_names(&pox_4.interface), ["get-one"]);
-    assert_eq!(pox_4.contract_id.devnet, None);
-    assert_eq!(pox_4.contract_id.testnet, None);
-    assert_eq!(pox_4.contract_id.mainnet, None);
+    let signers_voting = find(
+        &contracts,
+        &format!("{BOOT_TESTNET_DEPLOYER}.signers-voting"),
+    );
+    assert_eq!(signers_voting.kind, ContractKind::Boot);
+    assert_eq!(function_names(&signers_voting.interface), ["get-one"]);
+    assert_eq!(signers_voting.contract_id.devnet, None);
+    assert_eq!(signers_voting.contract_id.testnet, None);
+    assert_eq!(signers_voting.contract_id.mainnet, None);
 
     let pox_3 = find(&contracts, &format!("{BOOT_TESTNET_DEPLOYER}.pox-3"));
     assert_eq!(

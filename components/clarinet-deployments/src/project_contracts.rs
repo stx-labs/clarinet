@@ -6,6 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use clarinet_files::{FileAccessor, NetworkManifest, ProjectManifest, StacksNetwork};
 use clarity::boot_util::boot_code_id;
 use clarity::vm::analysis::contract_interface_builder::ContractInterface;
+use clarity::vm::diagnostic::Diagnostic;
 use clarity::vm::types::{QualifiedContractIdentifier, StandardPrincipalData};
 use clarity_repl::analysis::ast_dependency_detector::DependencySet;
 use clarity_repl::repl::boot::{remap_mainnet_boot_contract_id, BOOT_TESTNET_PRINCIPAL};
@@ -187,8 +188,37 @@ impl Analysis {
         DiagnosticsDigest::check(&analyzed, &deployment)?;
 
         let DeploymentGenerationArtifacts {
-            session, analysis, ..
+            session,
+            analysis,
+            diags,
+            ..
         } = analyzed;
+
+        // The digest only reports the contracts of the project.
+        let failed_boot_contracts = session.boot_contracts.iter().filter_map(|(id, result)| {
+            let diagnostics = result.as_ref().err()?;
+            Some((id, diagnostics.iter().map(|d| &d.diagnostic).collect()))
+        });
+        let failed_plan_contracts = diags
+            .iter()
+            .filter(|(id, _)| !analysis.contains_key(id))
+            .map(|(id, diagnostics)| (id, diagnostics.iter().collect()));
+        let failures: BTreeMap<_, Vec<&Diagnostic>> =
+            failed_boot_contracts.chain(failed_plan_contracts).collect();
+        if !failures.is_empty() {
+            let report: Vec<_> = failures
+                .iter()
+                .map(|(id, diagnostics)| {
+                    let messages: String = diagnostics
+                        .iter()
+                        .map(|d| format!("\n  - {}", d.message))
+                        .collect();
+                    format!("{id} failed to deploy on simnet:{messages}")
+                })
+                .collect();
+            return Err(report.join("\n"));
+        }
+
         let boot_interfaces = session
             .boot_contracts
             .values()
