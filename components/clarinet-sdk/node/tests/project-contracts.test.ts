@@ -1,7 +1,6 @@
 import fs from "node:fs";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
-import os from "node:os";
 import path from "node:path";
 import { getAddressFromPrivateKey } from "@stacks/transactions";
 import { afterEach, describe, expect, it, onTestFinished } from "vitest";
@@ -31,8 +30,13 @@ const deploymentPlanPath = path.join(
 
 // settings/Testnet.toml and settings/Mainnet.toml are not committed, so the
 // fixture is copied to a directory where each test writes the ones it needs.
+// On Windows the SDK only resolves a manifest path that is relative and uses
+// forward slashes, so the copy stays under the package directory.
+const copiesDir = "node_modules/.cache";
+
 function copyProject(settings: Record<string, string> = {}) {
-  const projectDir = fs.mkdtempSync(path.join(os.tmpdir(), "project-contracts-"));
+  fs.mkdirSync(copiesDir, { recursive: true });
+  const projectDir = fs.mkdtempSync(`${copiesDir}/project-contracts-`).replaceAll("\\", "/");
   onTestFinished(() => fs.rmSync(projectDir, { recursive: true, force: true }));
   fs.cpSync("tests/fixtures/project-contracts", projectDir, { recursive: true });
   for (const [network, deployerSettings] of Object.entries(settings)) {
@@ -148,7 +152,7 @@ describe("the sBTC contracts", () => {
 describe("a project with a requirement", () => {
   it("gives each contract its id on every network", async () => {
     const dir = copyProject({ Testnet: plainMnemonic, Mainnet: plainMnemonic });
-    const contracts = await getProjectContracts(path.join(dir, "Clarinet.toml"));
+    const contracts = await getProjectContracts(`${dir}/Clarinet.toml`);
 
     const collectible = find(contracts, `${deployer}.collectible`);
     expect(collectible.kind).toBe("project");
@@ -176,7 +180,7 @@ describe("a project with a requirement", () => {
 
   it("leaves out a network whose deployer it can not read", async () => {
     const dir = copyProject({ Testnet: encryptedMnemonic });
-    const contracts = await getProjectContracts(path.join(dir, "Clarinet.toml"));
+    const contracts = await getProjectContracts(`${dir}/Clarinet.toml`);
 
     expect(find(contracts, `${deployer}.collectible`).contractId).toStrictEqual({
       simnet: `${deployer}.collectible`,
@@ -192,7 +196,7 @@ describe("a project with a requirement", () => {
 
   it("points a remapped requirement at its destination", async () => {
     const dir = copyProject({ Testnet: plainMnemonic });
-    const contracts = await getProjectContracts(path.join(dir, "ManifestWithRemap.toml"));
+    const contracts = await getProjectContracts(`${dir}/ManifestWithRemap.toml`);
 
     expect(find(contracts, nftTrait).contractId).toStrictEqual({
       simnet: nftTrait,
@@ -220,7 +224,7 @@ describe("a project with a requirement", () => {
     onTestFinished(() => void api.close());
     const { port } = api.address() as AddressInfo;
 
-    const contracts = await getProjectContracts(path.join(dir, "Clarinet.toml"), {
+    const contracts = await getProjectContracts(`${dir}/Clarinet.toml`, {
       apiUrl: `http://127.0.0.1:${port}`,
     });
 
@@ -236,7 +240,7 @@ describe("a project with a requirement", () => {
     const listFiles = () => fs.readdirSync(dir, { recursive: true }).sort();
     const filesBefore = listFiles();
 
-    await getProjectContracts(path.join(dir, "Clarinet.toml"));
+    await getProjectContracts(`${dir}/Clarinet.toml`);
 
     expect(listFiles()).toStrictEqual(filesBefore);
   });
@@ -245,7 +249,7 @@ describe("a project with a requirement", () => {
 describe("a contract with #[env(simnet)] code", () => {
   it("has an on-chain interface and a simnet one", async () => {
     const dir = copyProject();
-    const contracts = await getProjectContracts(path.join(dir, "Clarinet.toml"));
+    const contracts = await getProjectContracts(`${dir}/Clarinet.toml`);
 
     const collectible = find(contracts, `${deployer}.collectible`);
     const onChainFunctions = [
@@ -265,7 +269,7 @@ describe("a contract with #[env(simnet)] code", () => {
 
   it("leaves simnetInterface out of the contracts it does not change", async () => {
     const dir = copyProject();
-    const contracts = await getProjectContracts(path.join(dir, "Clarinet.toml"));
+    const contracts = await getProjectContracts(`${dir}/Clarinet.toml`);
 
     const registry = find(contracts, `${deployer}.registry`);
     expect(functionNames(registry.interface)).toStrictEqual(["get-name", "set-name"]);
