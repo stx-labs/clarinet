@@ -116,6 +116,20 @@ impl Project {
         project
     }
 
+    /// A project that replaces the boot contract `name` with `source`.
+    fn overriding_boot_contract(name: &str, source: &str) -> Self {
+        let project = Self::new(
+            &formatdoc! {r#"
+                [project.override_boot_contracts_source]
+                {name} = "{name}.clar"
+            "#},
+            &[("app", APP_WITHOUT_SIMNET_CODE)],
+            PLAIN_SETTINGS,
+        );
+        fs::write(project.dir.path().join(format!("{name}.clar")), source).unwrap();
+        project
+    }
+
     fn write_settings(&self, network: &str, deployer: &str) {
         let name = network.to_lowercase();
         let settings = formatdoc! {r#"
@@ -530,19 +544,7 @@ async fn requirement_that_fails_analysis_is_an_error() {
 
 #[tokio::test]
 async fn overridden_boot_contract_that_fails_analysis_is_an_error() {
-    let project = Project::new(
-        indoc! {r#"
-            [project.override_boot_contracts_source]
-            pox-4 = "pox-4.clar"
-        "#},
-        &[("app", APP_WITHOUT_SIMNET_CODE)],
-        PLAIN_SETTINGS,
-    );
-    fs::write(
-        project.dir.path().join("pox-4.clar"),
-        SOURCE_FAILING_ANALYSIS,
-    )
-    .unwrap();
+    let project = Project::overriding_boot_contract("pox-4", SOURCE_FAILING_ANALYSIS);
     let server = mock_contracts(&[]).await;
 
     let error = project.try_list(&server).await.unwrap_err();
@@ -665,19 +667,7 @@ async fn network_without_a_readable_deployer_is_left_out() {
 
 #[tokio::test]
 async fn overridden_boot_contract_is_only_on_simnet() {
-    let project = Project::new(
-        indoc! {r#"
-            [project.override_boot_contracts_source]
-            signers-voting = "signers-voting.clar"
-        "#},
-        &[],
-        PLAIN_SETTINGS,
-    );
-    fs::write(
-        project.dir.path().join("signers-voting.clar"),
-        REQUIREMENT_SOURCE,
-    )
-    .unwrap();
+    let project = Project::overriding_boot_contract("signers-voting", REQUIREMENT_SOURCE);
     let server = mock_contracts(&[]).await;
     let contracts = project.list(&server).await;
 
