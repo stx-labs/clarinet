@@ -989,6 +989,7 @@ pub async fn generate_default_deployment_with_cache(
     let mut queue = VecDeque::new();
 
     let mut contract_epochs = HashMap::new();
+    let mut epoch_schedules = requirements::EpochSchedules::default();
 
     let mut remaps = contract_remaps::resolve_contract_remaps(manifest, network)?;
     // Sources of remapped requirements, to compare against their destination.
@@ -1052,6 +1053,7 @@ pub async fn generate_default_deployment_with_cache(
                             &manifest.project.cache_location,
                             &file_accessor,
                             api_base_url,
+                            &mut epoch_schedules,
                         )
                         .await?;
 

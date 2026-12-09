@@ -3,7 +3,7 @@ use std::process::{Command, Stdio};
 
 use clarinet_defaults::DEFAULT_CLARITY_VERSION;
 
-/// A node whose only epoch is `epoch_id`.
+/// A node that entered `epoch_id` at the Bitcoin height of its block.
 fn mock_remote_node(network_id: u32, height: u32, epoch_id: &str) -> mockito::ServerGuard {
     let mut server = mockito::Server::new();
 
@@ -25,8 +25,11 @@ fn mock_remote_node(network_id: u32, height: u32, epoch_id: &str) -> mockito::Se
         .with_status(200)
         .with_header("content-type", "application/json")
         .with_body(
-            serde_json::json!({ "epochs": [{ "epoch_id": epoch_id, "start_height": 0 }] })
-                .to_string(),
+            serde_json::json!({ "epochs": [
+                { "epoch_id": "Epoch20", "start_height": 0 },
+                { "epoch_id": epoch_id, "start_height": 100 },
+            ]})
+            .to_string(),
         )
         .create();
     server

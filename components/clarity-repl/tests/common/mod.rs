@@ -45,7 +45,6 @@ pub fn mock_node(network_id: u32) -> (ServerGuard, ApiUrl) {
         .with_status(200)
         .with_header("content-type", "application/json")
         .with_body(r#"{"epochs": [{"epoch_id": "Epoch31", "start_height": 875000}]}"#)
-        .expect_at_least(0)
         .create();
 
     // `Session::new` resolves the block at `initial_height`; `fetch_block_at_height`

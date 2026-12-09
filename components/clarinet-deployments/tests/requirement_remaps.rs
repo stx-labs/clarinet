@@ -130,11 +130,9 @@ async fn mock_contract_sources_at(contracts: &[(&str, &str)], burn_height: u32) 
         .with_header("content-type", "application/json")
         .with_body(
             serde_json::json!({ "epochs": [
-                { "epoch_id": "Epoch25", "start_height": 840_360 },
                 { "epoch_id": "Epoch30", "start_height": 867_867 },
                 { "epoch_id": "Epoch31", "start_height": 875_000 },
                 { "epoch_id": "Epoch32", "start_height": 907_740 },
-                { "epoch_id": "Epoch33", "start_height": 923_222 },
             ]})
             .to_string(),
         )

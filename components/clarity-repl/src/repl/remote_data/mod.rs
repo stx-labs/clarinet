@@ -59,20 +59,15 @@ impl From<PoxResponse> for EpochSchedule {
     fn from(PoxResponse { epochs }: PoxResponse) -> Self {
         let starts = epochs
             .into_iter()
-            .filter_map(
-                |PoxEpoch {
-                     epoch_id,
-                     start_height,
-                 }| match epoch_id {
-                    // Epoch 1.0 has no Stacks blocks. Dropping an unknown epoch runs
-                    // its blocks in the latest one this build knows.
-                    PoxEpochId::Known(StacksEpochId::Epoch10) | PoxEpochId::Unknown(_) => None,
-                    PoxEpochId::Known(epoch) => Some(EpochStart {
-                        epoch,
-                        burn_height: start_height,
-                    }),
-                },
-            )
+            .filter_map(|pox_epoch| match pox_epoch.epoch_id {
+                // Epoch 1.0 has no Stacks blocks. Dropping an unknown epoch runs
+                // its blocks in the latest one this build knows.
+                PoxEpochId::Known(StacksEpochId::Epoch10) | PoxEpochId::Unknown(_) => None,
+                PoxEpochId::Known(epoch) => Some(EpochStart {
+                    epoch,
+                    burn_height: pox_epoch.start_height,
+                }),
+            })
             .collect();
         Self(starts)
     }
@@ -354,25 +349,17 @@ mod tests {
     }
 
     /// The epochs of a mainnet `/v2/pox`, trimmed to the fields that are read.
-    fn mainnet_pox_body(extra_epochs: &[(&str, u64)]) -> String {
-        let epochs = [
-            ("Epoch10", 0),
-            ("Epoch20", 666_050),
-            ("Epoch2_05", 713_000),
-            ("Epoch21", 781_551),
-            ("Epoch34", 943_333),
-            ("Epoch40", 960_230),
-            ("Epoch41", 979_500),
-        ];
-        let epochs: Vec<_> = epochs
-            .iter()
-            .chain(extra_epochs)
-            .map(|(epoch_id, start_height)| {
-                serde_json::json!({ "epoch_id": epoch_id, "start_height": start_height })
-            })
-            .collect();
-        serde_json::json!({ "contract_id": "SP000000000000000000002Q6VF78.pox-5", "epochs": epochs })
-            .to_string()
+    fn mainnet_pox_body() -> String {
+        serde_json::json!({ "epochs": [
+            { "epoch_id": "Epoch10", "start_height": 0 },
+            { "epoch_id": "Epoch20", "start_height": 666_050 },
+            { "epoch_id": "Epoch2_05", "start_height": 713_000 },
+            { "epoch_id": "Epoch21", "start_height": 781_551 },
+            { "epoch_id": "Epoch34", "start_height": 943_333 },
+            { "epoch_id": "Epoch40", "start_height": 960_230 },
+            { "epoch_id": "Epoch41", "start_height": 979_500 },
+        ]})
+        .to_string()
     }
 
     #[test]
@@ -382,27 +369,29 @@ mod tests {
             .mock("GET", "/v2/pox")
             .with_status(200)
             .with_header("content-type", "application/json")
-            .with_body(mainnet_pox_body(&[]))
+            .with_body(mainnet_pox_body())
             .create();
 
         let schedule = HttpClient::new(ApiUrl(server.url())).fetch_epoch_schedule();
 
-        let epoch_at = |burn_height| schedule.epoch_at(burn_height);
-        assert_eq!(epoch_at(666_049), None);
-        assert_eq!(epoch_at(666_050), Some(StacksEpochId::Epoch20));
-        assert_eq!(epoch_at(712_999), Some(StacksEpochId::Epoch20));
-        assert_eq!(epoch_at(713_000), Some(StacksEpochId::Epoch2_05));
-        assert_eq!(epoch_at(960_229), Some(StacksEpochId::Epoch34));
-        assert_eq!(epoch_at(960_230), Some(StacksEpochId::Epoch40));
-        assert_eq!(epoch_at(979_500), Some(StacksEpochId::Epoch41));
-        assert_eq!(epoch_at(u32::MAX), Some(StacksEpochId::Epoch41));
+        assert_eq!(schedule.epoch_at(666_049), None);
+        assert_eq!(schedule.epoch_at(666_050), Some(StacksEpochId::Epoch20));
+        assert_eq!(schedule.epoch_at(712_999), Some(StacksEpochId::Epoch20));
+        assert_eq!(schedule.epoch_at(713_000), Some(StacksEpochId::Epoch2_05));
+        assert_eq!(schedule.epoch_at(960_229), Some(StacksEpochId::Epoch34));
+        assert_eq!(schedule.epoch_at(960_230), Some(StacksEpochId::Epoch40));
+        assert_eq!(schedule.epoch_at(979_500), Some(StacksEpochId::Epoch41));
+        assert_eq!(schedule.epoch_at(u32::MAX), Some(StacksEpochId::Epoch41));
     }
 
     #[test]
     fn an_epoch_unknown_to_this_build_runs_in_the_latest_known_one() {
-        let body = mainnet_pox_body(&[("Epoch99", 1_000_000)]);
+        let body = serde_json::json!({ "epochs": [
+            { "epoch_id": "Epoch41", "start_height": 979_500 },
+            { "epoch_id": "Epoch99", "start_height": 1_000_000 },
+        ]});
 
-        let schedule: EpochSchedule = serde_json::from_str(&body).unwrap();
+        let schedule: EpochSchedule = serde_json::from_value(body).unwrap();
 
         assert_eq!(schedule.epoch_at(1_000_000), Some(StacksEpochId::Epoch41));
     }
