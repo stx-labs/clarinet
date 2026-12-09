@@ -89,6 +89,16 @@ pub async fn list_project_contracts(
         NetworkContracts::load(network, manifest, file_accessor, &requirements, &on_chain)
     };
     let devnet = load_network(StacksNetwork::Devnet).await?;
+    // Without a mnemonic, an account gets a new address in every session.
+    for (name, contract) in &manifest.contracts {
+        let account = deployer_account(&contract.deployer);
+        if let Some(account) = account.filter(|account| !devnet.accounts.contains_key(*account)) {
+            return Err(format!(
+                "the account `{account}` of settings/Devnet.toml deploys `{name}` but has no \
+                 plain mnemonic to derive its address from"
+            ));
+        }
+    }
     let testnet = load_network(StacksNetwork::Testnet).await?;
     let mainnet = load_network(StacksNetwork::Mainnet).await?;
 
@@ -253,6 +263,15 @@ enum Origin<'a> {
     Dependency,
 }
 
+/// The account of the settings files that publishes a project contract.
+fn deployer_account(deployer: &ContractDeployer) -> Option<&str> {
+    match deployer {
+        ContractDeployer::DefaultDeployer => Some(DEFAULT_DEPLOYER),
+        ContractDeployer::LabeledDeployer(account) => Some(account),
+        _ => None,
+    }
+}
+
 /// What decides the id of a contract on one on-chain network.
 struct NetworkContracts {
     network: StacksNetwork,
@@ -306,9 +325,8 @@ impl NetworkContracts {
         let published_by = |account: &str| self.accounts.get(account).map(issued_by);
 
         match origin {
-            Origin::Project(ContractDeployer::DefaultDeployer) => published_by(DEFAULT_DEPLOYER),
-            Origin::Project(ContractDeployer::LabeledDeployer(account)) => published_by(account),
-            Origin::Project(_) | Origin::SimnetOnly => None,
+            Origin::Project(deployer) => published_by(deployer_account(deployer)?),
+            Origin::SimnetOnly => None,
             Origin::Boot => Some(boot_code_id(
                 simnet_id.name.as_str(),
                 matches!(self.network, StacksNetwork::Mainnet),

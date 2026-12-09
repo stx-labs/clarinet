@@ -574,6 +574,19 @@ async fn overridden_boot_contract_that_fails_analysis_is_an_error() {
 }
 
 #[tokio::test]
+async fn devnet_deployer_without_a_mnemonic_is_an_error() {
+    let project = Project::new("", &[("app", APP_WITH_SIMNET_CODE)], PLAIN_SETTINGS);
+    project.write_settings("Devnet", "balance = 100000");
+    let server = mock_contracts(&[]).await;
+
+    let error = project.try_list(&server).await.unwrap_err();
+    assert!(
+        error.contains("the account `deployer` of settings/Devnet.toml deploys `app`"),
+        "{error}"
+    );
+}
+
+#[tokio::test]
 async fn settings_file_that_does_not_parse_is_an_error() {
     let project = Project::new("", &[("app", APP_WITHOUT_SIMNET_CODE)], &["Devnet"]);
     project.write_settings("Testnet", "mnemonic = \"unterminated");
