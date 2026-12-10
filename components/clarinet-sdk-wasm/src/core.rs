@@ -11,6 +11,7 @@ use clarinet_deployments::{
     generate_default_deployment, get_default_deployment_path, initiate_session_from_manifest,
     update_session_with_deployment_plan,
 };
+use clarinet_files::tooling::{Host, ToolingReport, ToolingScan, Version};
 use clarinet_files::{paths, FileAccessor, ProjectManifest, StacksNetwork, WASMFileSystemAccessor};
 use clarity::types::chainstate::{StacksAddress, Txid};
 use clarity::types::Address;
@@ -484,6 +485,24 @@ impl SDKOptions {
             track_performance: track_performance.unwrap_or(false),
         }
     }
+}
+
+/// The rendered warning for the project, or `undefined`.
+#[wasm_bindgen(js_name = checkToolVersions)]
+pub async fn check_tool_versions(
+    fs_request: JsFunction,
+    cwd: String,
+    manifest_path: String,
+) -> Option<String> {
+    let manifest_location = paths::try_parse_path(&manifest_path, Some(Path::new(&cwd)))?;
+    let project_dir = manifest_location.parent()?;
+    let file_accessor = WASMFileSystemAccessor::new(fs_request);
+    let host = Host::Sdk {
+        version: Version::parse(env!("CARGO_PKG_VERSION")).expect("crate versions are semver"),
+    };
+    let scan = ToolingScan::gather(project_dir, Some(&file_accessor)).await;
+    let report = ToolingReport::new(host, &scan);
+    (!report.is_empty()).then(|| report.to_string())
 }
 
 #[wasm_bindgen]

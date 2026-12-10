@@ -64,11 +64,28 @@ export async function generateDeployement(manifestPath = "./Clarinet.toml") {
   }
 }
 
+// Same as `VERSION_CHECK_OPT_OUT_ENV` in clarinet-files.
+const VERSION_CHECK_OPT_OUT_ENV = "CLARINET_DISABLE_VERSION_CHECK";
+
+// Never throws: a failed check must not fail tests.
+async function warnOnToolVersionSkew(manifestPath: string) {
+  if (process.env[VERSION_CHECK_OPT_OUT_ENV] === "1") return;
+  try {
+    const module = await wasmModule;
+    const message = await module.checkToolVersions(vfs, process.cwd(), manifestPath);
+    if (message) console.warn(`warning: ${message}`);
+  } catch (err) {
+    console.warn(`warning: the Clarinet version check failed: ${err}`);
+  }
+}
+
 // load wasm only once and memoize it
 function memoizedInit() {
   let simnet: Simnet | null = null;
   // When CLARINET_DEBUG_PORT is set, a single debug proxy is shared across all calls.
   let debugSimnet: SyncDebugSimnet | null = null;
+  // Before the first session, which a skew can break.
+  let toolVersionsChecked = false;
 
   return async (
     manifestPath = "./Clarinet.toml",
@@ -81,6 +98,11 @@ function memoizedInit() {
       apiUrl?: string;
     },
   ) => {
+    if (!toolVersionsChecked) {
+      toolVersionsChecked = true;
+      await warnOnToolVersionSkew(manifestPath);
+    }
+
     const debugPort = process.env["CLARINET_DEBUG_PORT"]
       ? Number(process.env["CLARINET_DEBUG_PORT"])
       : undefined;

@@ -9,6 +9,7 @@ mod network_manifest;
 mod project_manifest;
 #[cfg(feature = "json_schema")]
 pub mod schema;
+pub mod tooling;
 
 pub use network_manifest::{BitcoinNetwork, StacksNetwork};
 

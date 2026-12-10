@@ -1,9 +1,10 @@
 use std::fs;
 use std::path::Path;
-use std::process::Command;
+use std::process::{Command, Output};
 
 use clarinet_deployments::load_deployment;
 use clarinet_deployments::types::TransactionSpecification;
+use clarinet_files::tooling::VERSION_CHECK_OPT_OUT_ENV;
 use clarinet_files::{ProjectManifest, ProjectManifestFile, StacksNetwork};
 use clarinet_lib::deployments::generate_devnet_deployment;
 use clarinet_lib::frontend::cli::load_manifest_or_exit;
@@ -1330,5 +1331,99 @@ fn test_deployment_environment_mapping() {
         StacksNetwork::Mainnet.deployment_environment(),
         Environment::OnChain,
         "mainnet should strip #[env(simnet)] code"
+    );
+}
+
+/// Own home, so the update notice stays out of stderr.
+fn run_check_isolated(project_path: &Path, args: &[&str], envs: &[(&str, &str)]) -> Output {
+    let home = tempfile::tempdir().unwrap();
+    let config_dir = home.path().join(".clarinet");
+    fs::create_dir(&config_dir).unwrap();
+    fs::write(
+        config_dir.join(".latest_version"),
+        env!("CARGO_PKG_VERSION"),
+    )
+    .unwrap();
+    Command::new(env!("CARGO_BIN_EXE_clarinet"))
+        .arg("check")
+        .args(args)
+        .current_dir(project_path)
+        .env("HOME", home.path())
+        .env("USERPROFILE", home.path())
+        .env_remove(VERSION_CHECK_OPT_OUT_ENV)
+        .envs(envs.iter().copied())
+        .output()
+        .unwrap()
+}
+
+#[test]
+fn version_skew_warning_leaves_check_output_and_exit_code_alone() {
+    let temp_dir = create_new_project("skew");
+    let project_path = temp_dir.path().join("skew");
+    let status = Command::new(env!("CARGO_BIN_EXE_clarinet"))
+        .args(["contract", "new", "broken"])
+        .current_dir(&project_path)
+        .status()
+        .unwrap();
+    assert!(status.success());
+    // A type error, so check exits early with 1.
+    fs::write(
+        project_path.join("contracts").join("broken.clar"),
+        "(define-public (oops) (ok (+ 1 u1)))\n",
+    )
+    .unwrap();
+    let json = ["--output", "json"];
+    let parse = |output: &Output| -> serde_json::Value {
+        serde_json::from_slice(&output.stdout).expect("stdout is not JSON")
+    };
+    let stderr = |output: &Output| String::from_utf8_lossy(&output.stderr).into_owned();
+
+    let baseline = run_check_isolated(&project_path, &json, &[]);
+    assert_eq!(baseline.status.code(), Some(1), "{}", stderr(&baseline));
+    assert!(
+        !stderr(&baseline).contains("out of step"),
+        "{}",
+        stderr(&baseline)
+    );
+
+    // Only the installed copy is skewed.
+    let installed = project_path.join("node_modules/@stacks/clarinet-sdk");
+    fs::create_dir_all(&installed).unwrap();
+    fs::write(installed.join("package.json"), r#"{ "version": "3.9.0" }"#).unwrap();
+    fs::write(
+        project_path.join("pnpm-lock.yaml"),
+        "lockfileVersion: '9.0'\n",
+    )
+    .unwrap();
+    let cli_version = env!("CARGO_PKG_VERSION");
+    let expected = [
+        format!(
+            "@stacks/clarinet-sdk 3.9.0 (node_modules) is on another major version than clarinet {cli_version}"
+        ),
+        format!("pnpm add --save-dev @stacks/clarinet-sdk@{cli_version}"),
+    ];
+
+    let skewed = run_check_isolated(&project_path, &json, &[]);
+    assert_eq!(skewed.status.code(), baseline.status.code());
+    assert_eq!(parse(&skewed), parse(&baseline));
+    for line in &expected {
+        assert!(
+            stderr(&skewed).contains(line.as_str()),
+            "{}",
+            stderr(&skewed)
+        );
+    }
+
+    // Single-file check doesn't type-check, so it passes.
+    let single_file = run_check_isolated(&project_path, &["contracts/broken.clar"], &[]);
+    assert!(stderr(&single_file).contains(expected[0].as_str()));
+
+    let opted_out = run_check_isolated(&project_path, &json, &[(VERSION_CHECK_OPT_OUT_ENV, "1")]);
+    assert_eq!(opted_out.status.code(), baseline.status.code());
+    assert_eq!(parse(&opted_out), parse(&baseline));
+    assert!(
+        !stderr(&opted_out).contains("out of step"),
+        "{}",
+        stderr(&opted_out)
     );
 }

@@ -49,7 +49,7 @@ use stacks_network::{self, DevnetOrchestrator};
 use strum::{EnumMessage, VariantArray};
 use toml_edit::DocumentMut;
 
-use super::update_check;
+use super::{tooling, update_check};
 use crate::deployments::types::DeploymentSynthesis;
 use crate::deployments::{
     self, check_deployments, generate_default_deployment, generate_devnet_deployment,
@@ -1182,6 +1182,7 @@ pub fn main() {
         Command::Check(cmd) if cmd.show_lints => {
             let settings = load_manifest_or_warn(cmd.manifest_path)
                 .map(|manifest| {
+                    tooling::warn_on_tooling_skew(&manifest.location);
                     display_manifest_diagnostics(&manifest);
                     manifest.repl_settings.analysis
                 })
@@ -1206,6 +1207,9 @@ pub fn main() {
                         .ok()
                 }),
             };
+            if let Some(manifest) = &manifest {
+                tooling::warn_on_tooling_skew(&manifest.location);
+            }
             if cmd.output_format == OutputFormat::Standard {
                 if let Some(manifest) = &manifest {
                     display_manifest_diagnostics(manifest);
@@ -1338,6 +1342,7 @@ pub fn main() {
         }
         Command::Check(cmd) => {
             let manifest = load_manifest_or_exit(cmd.manifest_path, false);
+            tooling::warn_on_tooling_skew(&manifest.location);
             let mut manifest_diagnostics = if cmd.output_format == OutputFormat::Standard {
                 display_manifest_diagnostics(&manifest);
                 &[]

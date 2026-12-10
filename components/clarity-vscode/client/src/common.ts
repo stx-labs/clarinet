@@ -33,23 +33,52 @@ async function suppressWarning(
   }
 }
 
+type WarningAction = { title: string; run: () => Thenable<unknown> };
+
+const DONT_SHOW_AGAIN = "Don't show again";
+
 async function showWarningOnce(
   context: ExtensionContext,
   id: string,
   message: string,
+  action?: WarningAction,
 ): Promise<void> {
   if (isWarningSuppressed(context, id)) {
     return;
   }
 
-  const result = await vscode.window.showWarningMessage(
-    message,
-    "Don't show again",
-  );
+  const buttons = action ? [action.title, DONT_SHOW_AGAIN] : [DONT_SHOW_AGAIN];
+  const result = await vscode.window.showWarningMessage(message, ...buttons);
 
-  if (result === "Don't show again") {
+  if (result === DONT_SHOW_AGAIN) {
     await suppressWarning(context, id);
+  } else if (action && result === action.title) {
+    await action.run();
   }
+}
+
+// Frozen at 3.8.1, so it rejects Clarity 4 code.
+const DEPRECATED_EXTENSION_ID = "hirosystems.clarity-lsp";
+
+function warnIfDeprecatedExtensionInstalled(context: ExtensionContext) {
+  if (!vscode.extensions.getExtension(DEPRECATED_EXTENSION_ID)) {
+    return;
+  }
+  const message =
+    `The deprecated Clarity extension by Hiro (${DEPRECATED_EXTENSION_ID}) is installed. ` +
+    "It stopped at 3.8.1, before Clarity 4, and reports errors on code that Clarinet accepts. " +
+    "Uninstall it and keep Clarity - Stacks Labs.";
+  // Not awaited, it resolves only when dismissed.
+  showWarningOnce(context, "clarity-lsp.deprecated-hiro-extension", message, {
+    title: "Show extension",
+    run: () =>
+      vscode.commands.executeCommand(
+        "workbench.extensions.search",
+        DEPRECATED_EXTENSION_ID,
+      ),
+  }).catch((err: unknown) => {
+    console.error(`Clarity: failed to show the deprecated extension warning: ${err}`);
+  });
 }
 
 declare const __DEV_MODE__: boolean | undefined;
@@ -136,6 +165,13 @@ export async function initClient(
       );
     },
   );
+  client.onNotification(
+    "clarity/toolingWarning",
+    async (message: string) => {
+      await showWarningOnce(context, "clarity-lsp.tooling-warning", message);
+    },
+  );
+  warnIfDeprecatedExtensionInstalled(context);
 
   initVFS(client);
   try {

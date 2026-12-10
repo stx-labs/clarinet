@@ -2,6 +2,7 @@ extern crate console_error_panic_hook;
 use std::panic;
 use std::sync::{Arc, RwLock};
 
+use clarinet_files::tooling::{Host, Version};
 use clarinet_files::{paths, FileAccessor, WASMFileSystemAccessor};
 use js_sys::{Function as JsFunction, Promise};
 use ls_types::notification::{
@@ -52,11 +53,17 @@ impl LspVscodeBridge {
     ) -> LspVscodeBridge {
         panic::set_hook(Box::new(console_error_panic_hook::hook));
 
+        // Bundled in the extension, so same version.
+        let tooling_host = Host::Extension {
+            version: Version::parse(env!("CARGO_PKG_VERSION")).expect("crate versions are semver"),
+        };
         LspVscodeBridge {
             client_diagnostic_tx,
             client_notification_tx,
             backend_to_client_tx,
-            editor_state_lock: Arc::new(RwLock::new(EditorState::new())),
+            editor_state_lock: Arc::new(RwLock::new(EditorState::with_tooling_host(Some(
+                tooling_host,
+            )))),
         }
     }
 
@@ -178,6 +185,14 @@ impl LspVscodeBridge {
                         }
                     })
                     .map_err(JsValue::from)?;
+
+            if let Some(message) = &response.tooling_warning {
+                send_notification.call2(
+                    &JsValue::NULL,
+                    &encode_to_js("clarity/toolingWarning")?,
+                    &encode_to_js(message)?,
+                )?;
+            }
 
             for (location, diags) in merge_diagnostics(
                 response.aggregated_diagnostics,

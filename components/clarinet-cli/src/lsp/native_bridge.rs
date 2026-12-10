@@ -2,6 +2,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender};
 use std::sync::{Arc, Mutex};
 
+use clarinet_files::tooling::Host;
 use clarity_lsp::backend::{
     process_mutating_request, process_notification, process_request, EditorStateInput,
     LspNotification, LspNotificationResponse, LspRequest, LspRequestResponse,
@@ -34,6 +35,7 @@ pub fn spawn_language_server(
     notification_rx: MultiplexableReceiver<LspNotification>,
     request_rx: MultiplexableReceiver<LspRequest>,
     response_tx: Sender<LspResponse>,
+    tooling_host: Option<Host>,
 ) {
     hiro_system_kit::thread_named("LSP server")
         .spawn(move || {
@@ -41,6 +43,7 @@ pub fn spawn_language_server(
                 notification_rx,
                 request_rx,
                 response_tx,
+                tooling_host,
             ));
         })
         .expect("unable to spawn LSP server thread");
@@ -50,8 +53,9 @@ async fn start_language_server(
     notification_rx: MultiplexableReceiver<LspNotification>,
     request_rx: MultiplexableReceiver<LspRequest>,
     response_tx: Sender<LspResponse>,
+    tooling_host: Option<Host>,
 ) {
-    let mut editor_state = EditorStateInput::Owned(EditorState::new());
+    let mut editor_state = EditorStateInput::Owned(EditorState::with_tooling_host(tooling_host));
 
     let mut sel = Select::new();
     let notifications_oper = sel.recv(&notification_rx);
@@ -144,6 +148,11 @@ impl LspNativeBridge {
 
         if let Some((level, message)) = response.notification {
             self.client.show_message(level, message).await;
+        }
+        if let Some(message) = response.tooling_warning {
+            self.client
+                .show_message(MessageType::WARNING, message)
+                .await;
         }
     }
 }

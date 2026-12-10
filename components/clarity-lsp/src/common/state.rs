@@ -7,6 +7,7 @@ pub use clarinet_deployments::CachedContractAST;
 use clarinet_deployments::{
     generate_default_deployment_with_cache, session_settings_from_manifest, BaseSessionCache,
 };
+use clarinet_files::tooling::Host;
 use clarinet_files::{paths, FileAccessor, ProjectManifest, StacksNetwork};
 use clarity::types::StacksEpochId;
 use clarity::vm::analysis::ContractAnalysis;
@@ -322,11 +323,36 @@ pub struct EditorState {
     /// Genesis accounts + boot contracts per manifest. Unlike `ast_cache` it is
     /// not keyed by `Environment`: environments differ only in contract sources.
     pub base_sessions: BaseSessionCaches,
+    /// `None` disables the version check
+    pub tooling_host: Option<Host>,
+    tooling_checked: HashSet<PathBuf>,
 }
+
+/// Past this, further projects go unchecked.
+const TOOLING_CHECKED_MAX: usize = 64;
 
 impl EditorState {
     pub fn new() -> EditorState {
         Self::default()
+    }
+
+    pub fn with_tooling_host(tooling_host: Option<Host>) -> EditorState {
+        EditorState {
+            tooling_host,
+            ..Self::default()
+        }
+    }
+
+    /// Once per manifest. Claimed before reading, so concurrent builds can't both report.
+    pub fn claim_tooling_check(&mut self, manifest_location: &Path) -> Option<Host> {
+        let host = self.tooling_host.clone()?;
+        if self.tooling_checked.len() >= TOOLING_CHECKED_MAX
+            || !self.tooling_checked.insert(manifest_location.to_path_buf())
+        {
+            return None;
+        }
+        assert!(self.tooling_checked.len() <= TOOLING_CHECKED_MAX);
+        Some(host)
     }
 
     pub fn index_protocol(&mut self, manifest_location: PathBuf, protocol: ProtocolState) {

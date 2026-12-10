@@ -18,7 +18,12 @@ async fn do_run_lsp() {
     let (notification_tx, notification_rx) = unbounded();
     let (request_tx, request_rx) = unbounded();
     let (response_tx, response_rx) = mpsc::channel();
-    native_bridge::spawn_language_server(notification_rx, request_rx, response_tx);
+    native_bridge::spawn_language_server(
+        notification_rx,
+        request_rx,
+        response_tx,
+        crate::frontend::tooling::cli_host(),
+    );
 
     let (service, socket) = LspService::new(|client| {
         LspNativeBridge::new(client, notification_tx, request_tx, response_rx)
@@ -38,7 +43,7 @@ fn test_opening_counter_contract_should_return_fresh_analysis() {
     let (notification_tx, notification_rx) = unbounded();
     let (_request_tx, request_rx) = unbounded();
     let (response_tx, response_rx) = channel();
-    native_bridge::spawn_language_server(notification_rx, request_rx, response_tx);
+    native_bridge::spawn_language_server(notification_rx, request_rx, response_tx, None);
 
     let contract_location = {
         let mut counter_path = std::env::current_dir().expect("Unable to get current dir");
@@ -85,7 +90,7 @@ fn test_opening_counter_manifest_should_return_fresh_analysis() {
     let (notification_tx, notification_rx) = unbounded();
     let (_request_tx, request_rx) = unbounded();
     let (response_tx, response_rx) = channel();
-    native_bridge::spawn_language_server(notification_rx, request_rx, response_tx);
+    native_bridge::spawn_language_server(notification_rx, request_rx, response_tx, None);
 
     let manifest_location = {
         let mut manifest_path = std::env::current_dir().expect("Unable to get current dir");
@@ -151,7 +156,7 @@ fn test_opening_simple_nft_manifest_should_return_fresh_analysis() {
     let (notification_tx, notification_rx) = unbounded();
     let (_request_tx, request_rx) = unbounded();
     let (response_tx, response_rx) = channel();
-    native_bridge::spawn_language_server(notification_rx, request_rx, response_tx);
+    native_bridge::spawn_language_server(notification_rx, request_rx, response_tx, None);
 
     let mut manifest_location = std::env::current_dir().expect("Unable to get current dir");
     manifest_location.push("examples");
@@ -236,7 +241,7 @@ async fn run_did_open_and_collect_server_requests(code_lens_refresh: bool) -> Ve
     let (notification_tx, notification_rx) = unbounded();
     let (request_tx, request_rx) = unbounded();
     let (response_tx, response_rx) = channel();
-    native_bridge::spawn_language_server(notification_rx, request_rx, response_tx);
+    native_bridge::spawn_language_server(notification_rx, request_rx, response_tx, None);
 
     let (mut service, socket) = LspService::new(|client| {
         native_bridge::LspNativeBridge::new(client, notification_tx, request_tx, response_rx)
