@@ -1137,16 +1137,14 @@ mod batch_tests {
             let nonce = session.get_nonce(&principal).unwrap();
             session.advance_chain_tip(1);
             let height = session.interpreter.get_block_height();
-            let results: Vec<_> = ["peek", "increment", "peek", "fail", "panic", "hidden", "peek"]
-                .into_iter()
+            let results = ["peek", "increment", "peek", "fail", "panic", "hidden", "peek"]
                 .map(|method| {
                     execute_block_entry(
                         &mut session,
                         &mut dap,
                         &json!({"type": "callPublicFn", "contract": "reads", "function": method, "args": [], "sender": sender}),
                     )
-                })
-                .collect();
+                });
             let read_only = if forbidden {
                 "included_failure"
             } else {
