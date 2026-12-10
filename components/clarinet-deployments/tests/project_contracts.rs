@@ -4,6 +4,7 @@
 use std::collections::BTreeMap;
 use std::fs;
 
+use clarinet_defaults::DEFAULT_EPOCH;
 use clarinet_deployments::generate_default_deployment;
 use clarinet_deployments::project_contracts::{
     list_project_contracts, ContractKind, ProjectContract,
@@ -38,6 +39,9 @@ const NFT_WRAPPER_SOURCE: &str = indoc! {"
 const WALLET_1_DERIVATION: &str = "m/44'/5757'/0'/0/1";
 
 const PLAIN_SETTINGS: &[&str] = &["Devnet", "Testnet", "Mainnet"];
+
+const REMOTE_TIP_HEIGHT: u32 = 556_946;
+const TESTNET_NETWORK_ID: u32 = 0x8000_0000;
 
 const APP_CALLING_NFT_TRAIT: &str = indoc! {"
     (define-read-only (get-one)
@@ -239,6 +243,59 @@ async fn mock_contracts(contract_ids: &[&str]) -> ServerGuard {
         .map(|contract_id| (*contract_id, REQUIREMENT_SOURCE))
         .collect();
     mock_api(&contracts).await
+}
+
+/// A testnet node at `REMOTE_TIP_HEIGHT`, in the default epoch, serving what a
+/// session with remote data reads when it starts and nothing else.
+async fn mock_node() -> ServerGuard {
+    let mut server = Server::new_async().await;
+    // The client retries on the 501 that mockito answers by default.
+    server
+        .mock("GET", mockito::Matcher::Any)
+        .with_status(404)
+        .expect_at_least(0)
+        .create_async()
+        .await;
+    let block = serde_json::json!({
+        "height": REMOTE_TIP_HEIGHT,
+        "tenure_height": 184_037,
+        "time": 1_735_934_294,
+        "hash": "0xaff3b535a135348ed00023ec1bdc3da9005253a9ce80a4906ade03ea6685d342",
+        "index_hash": "0x201cf66636e693d95998b40ddd0cbe038432806046eed11866052f15a9fa8fc5",
+        "bitcoin_block": {
+            "height": 882_262,
+            "time": 1_735_451_504,
+            "hash": "0x57f3e2bd4519e4263353bf6b7614a9cee7f2d36fe61409852d42e41afe5e6cad",
+        },
+    });
+    let responses = [
+        (
+            mockito::Matcher::from("/v2/info"),
+            serde_json::json!({
+                "network_id": TESTNET_NETWORK_ID,
+                "stacks_tip_height": REMOTE_TIP_HEIGHT,
+            }),
+        ),
+        (
+            mockito::Matcher::from("/v2/pox"),
+            serde_json::json!({"epochs": [{"epoch_id": DEFAULT_EPOCH, "start_height": 875_000}]}),
+        ),
+        (
+            mockito::Matcher::Regex("^/extended/v3/blocks/.*$".to_string()),
+            block,
+        ),
+    ];
+    for (path, body) in responses {
+        server
+            .mock("GET", path)
+            .with_status(200)
+            .with_header("content-type", "application/json")
+            .with_body(body.to_string())
+            .expect_at_least(0)
+            .create_async()
+            .await;
+    }
+    server
 }
 
 fn address(derivation: &str, network: &StacksNetwork) -> String {
@@ -608,6 +665,32 @@ async fn settings_file_that_does_not_parse_is_an_error() {
 
     let error = project.try_list(&server).await.unwrap_err();
     assert!(error.contains("Testnet.toml"), "{error}");
+}
+
+#[tokio::test]
+async fn project_with_remote_data_lists_only_its_own_contracts() {
+    let server = mock_node().await;
+    let project = Project::new(
+        &formatdoc! {r#"
+            [repl.remote_data]
+            enabled = true
+            api_url = "{}"
+            initial_height = {REMOTE_TIP_HEIGHT}
+        "#, server.url()},
+        &[("app", APP_WITHOUT_SIMNET_CODE)],
+        PLAIN_SETTINGS,
+    );
+    let manifest_path = project.dir.path().join("Clarinet.toml");
+    let manifest = ProjectManifest::from_location(&manifest_path, true).unwrap();
+    let contracts = list_project_contracts(&manifest, None, None)
+        .await
+        .expect("project contracts should be listed");
+
+    let listed: Vec<_> = contracts
+        .iter()
+        .map(|contract| (contract.name.as_str(), contract.kind))
+        .collect();
+    assert_eq!(listed, [("app", ContractKind::Project)]);
 }
 
 #[tokio::test]

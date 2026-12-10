@@ -23,7 +23,6 @@ mockito = { workspace = true }
 pretty_assertions = { workspace = true }
 tempfile = { workspace = true }
 test-case = { workspace = true }
-tokio = { workspace = true }
 toml = { workspace = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
@@ -38,6 +37,7 @@ stacks-codec = { workspace = true }
 stacks-transactions = { workspace = true }
 clarinet-utils = { path = "../clarinet-utils" }
 stacks-rpc-client = { path = "../stacks-rpc-client" }
+tokio = { workspace = true }
 
 [lib]
 name = "clarinet_deployments"

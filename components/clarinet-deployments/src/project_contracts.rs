@@ -7,6 +7,7 @@ use clarinet_defaults::DEFAULT_EPOCH;
 use clarinet_files::{FileAccessor, NetworkManifest, ProjectManifest, StacksNetwork};
 use clarity::boot_util::boot_code_id;
 use clarity::vm::analysis::contract_interface_builder::ContractInterface;
+use clarity::vm::ast::ContractAST;
 use clarity::vm::types::{QualifiedContractIdentifier, StandardPrincipalData};
 use clarity_repl::analysis::ast_dependency_detector::DependencySet;
 use clarity_repl::repl::boot::{remap_mainnet_boot_contract_id, BOOT_TESTNET_PRINCIPAL};
@@ -163,11 +164,13 @@ pub async fn list_project_contracts(
     Ok(contracts)
 }
 
+type Interfaces = BTreeMap<QualifiedContractIdentifier, ContractInterface>;
+
 /// The interfaces of every contract of a simnet session, for one environment.
 struct Analysis {
     deployment: DeploymentSpecification,
     dependencies: BTreeMap<QualifiedContractIdentifier, DependencySet>,
-    interfaces: BTreeMap<QualifiedContractIdentifier, ContractInterface>,
+    interfaces: Interfaces,
     found_env_simnet: bool,
 }
 
@@ -189,78 +192,106 @@ impl Analysis {
         .await?;
         DiagnosticsDigest::check(&generated, &deployment)?;
 
-        let mut analyzed = setup_session_with_deployment(
-            manifest,
-            &mut deployment,
-            Some(&generated.asts),
-            false,
-            environment,
-        );
-
-        // The plan stops at the epoch of its last contract. Simnet deploys
-        // the boot contracts of the later epochs when a test moves to them.
-        let session = &mut analyzed.session;
-        let has_local_boot_contracts = !session.settings.repl_settings.remote_data.enabled;
-        if has_local_boot_contracts
-            && session.interpreter.datastore.get_current_epoch() < DEFAULT_EPOCH
-        {
-            session.update_epoch(DEFAULT_EPOCH);
-        }
-
-        // The digest only reports the contracts of the project.
-        let failed_boot_contracts = analyzed
-            .session
-            .boot_contracts
-            .iter()
-            .filter(|(id, _)| remap_mainnet_boot_contract_id(id).is_none())
-            .filter_map(|(id, result)| {
-                let diagnostics = result.as_ref().err()?;
-                Some((id, diagnostics.iter().map(|d| &d.diagnostic).collect()))
-            });
-        let failed_requirements = analyzed
-            .diags
-            .iter()
-            .filter(|(id, _)| {
-                !analyzed.analysis.contains_key(id) && !deployment.contracts.contains_key(id)
-            })
-            .map(|(id, diagnostics)| (id, diagnostics.iter().collect()));
-        let mut errors: Vec<_> = failed_boot_contracts
-            .chain(failed_requirements)
-            .collect::<BTreeMap<_, Vec<_>>>()
-            .into_iter()
-            .map(|(id, diagnostics)| {
-                let details: String = diagnostics
-                    .iter()
-                    .map(|d| format!("\n  - {}", d.to_string().trim_end()))
-                    .collect();
-                format!("{id} failed to deploy on simnet:{details}")
-            })
-            .collect();
-        // Last, as a project contract often fails for lack of one of these.
-        errors.extend(DiagnosticsDigest::check(&analyzed, &deployment).err());
-        if !errors.is_empty() {
-            return Err(errors.join("\n"));
-        }
-
-        let DeploymentGenerationArtifacts {
-            session, analysis, ..
-        } = analyzed;
-        let boot_interfaces = session
-            .boot_contracts
-            .values()
-            .filter_map(|result| contract_interface_from_result(result.as_ref().ok()?));
-        let deployed_interfaces = analysis
-            .into_iter()
-            .filter_map(|(id, analysis)| Some((id, analysis.contract_interface?)));
-        let interfaces = boot_interfaces.chain(deployed_interfaces).collect();
+        let DeploymentGenerationArtifacts { asts, deps, .. } = generated;
+        let manifest = manifest.clone();
+        let (deployment, interfaces) = run_blocking(move || {
+            let interfaces = deploy_on_simnet(&manifest, &mut deployment, &asts, environment);
+            (deployment, interfaces)
+        })
+        .await?;
 
         Ok(Self {
             deployment,
-            dependencies: generated.deps,
-            interfaces,
+            dependencies: deps,
+            interfaces: interfaces?,
             found_env_simnet,
         })
     }
+}
+
+/// Runs `task` where it is free to block. A session with remote data makes
+/// blocking requests, which the threads of an async runtime do not allow.
+#[cfg(not(target_arch = "wasm32"))]
+async fn run_blocking<T: Send + 'static>(
+    task: impl FnOnce() -> T + Send + 'static,
+) -> Result<T, String> {
+    tokio::task::spawn_blocking(task)
+        .await
+        .map_err(|e| format!("unable to run the simnet session: {e}"))
+}
+
+/// There is no other thread to run `task` on.
+#[cfg(target_arch = "wasm32")]
+async fn run_blocking<T>(task: impl FnOnce() -> T) -> Result<T, String> {
+    Ok(task())
+}
+
+/// Runs `deployment` in a simnet session, and returns the interface of every
+/// contract that the session then has.
+fn deploy_on_simnet(
+    manifest: &ProjectManifest,
+    deployment: &mut DeploymentSpecification,
+    asts: &BTreeMap<QualifiedContractIdentifier, ContractAST>,
+    environment: Environment,
+) -> Result<Interfaces, String> {
+    let mut analyzed =
+        setup_session_with_deployment(manifest, deployment, Some(asts), false, environment);
+
+    // The plan stops at the epoch of its last contract. Simnet deploys the
+    // boot contracts of the later epochs when a test moves to them.
+    let session = &mut analyzed.session;
+    let has_local_boot_contracts = !session.settings.repl_settings.remote_data.enabled;
+    if has_local_boot_contracts && session.interpreter.datastore.get_current_epoch() < DEFAULT_EPOCH
+    {
+        session.update_epoch(DEFAULT_EPOCH);
+    }
+
+    // The digest only reports the contracts of the project.
+    let failed_boot_contracts = analyzed
+        .session
+        .boot_contracts
+        .iter()
+        .filter(|(id, _)| remap_mainnet_boot_contract_id(id).is_none())
+        .filter_map(|(id, result)| {
+            let diagnostics = result.as_ref().err()?;
+            Some((id, diagnostics.iter().map(|d| &d.diagnostic).collect()))
+        });
+    let failed_requirements = analyzed
+        .diags
+        .iter()
+        .filter(|(id, _)| {
+            !analyzed.analysis.contains_key(id) && !deployment.contracts.contains_key(id)
+        })
+        .map(|(id, diagnostics)| (id, diagnostics.iter().collect()));
+    let mut errors: Vec<_> = failed_boot_contracts
+        .chain(failed_requirements)
+        .collect::<BTreeMap<_, Vec<_>>>()
+        .into_iter()
+        .map(|(id, diagnostics)| {
+            let details: String = diagnostics
+                .iter()
+                .map(|d| format!("\n  - {}", d.to_string().trim_end()))
+                .collect();
+            format!("{id} failed to deploy on simnet:{details}")
+        })
+        .collect();
+    // Last, as a project contract often fails for lack of one of these.
+    errors.extend(DiagnosticsDigest::check(&analyzed, deployment).err());
+    if !errors.is_empty() {
+        return Err(errors.join("\n"));
+    }
+
+    let DeploymentGenerationArtifacts {
+        session, analysis, ..
+    } = analyzed;
+    let boot_interfaces = session
+        .boot_contracts
+        .values()
+        .filter_map(|result| contract_interface_from_result(result.as_ref().ok()?));
+    let deployed_interfaces = analysis
+        .into_iter()
+        .filter_map(|(id, analysis)| Some((id, analysis.contract_interface?)));
+    Ok(boot_interfaces.chain(deployed_interfaces).collect())
 }
 
 /// What decides the id of a contract on the on-chain networks.
