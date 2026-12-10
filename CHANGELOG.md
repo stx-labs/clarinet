@@ -1,3 +1,20 @@
+# [4.3.0](https://github.com/stx-labs/clarinet/compare/v4.2.0...v4.3.0) (2026-12-10)
+
+##### New Features
+
+*  List a project's contracts with interfaces and per-network ids (#2719) (5eaef62a)
+
+##### Bug Fixes
+
+*  Resolve remote epochs from the node instead of constants (#2721) (2fde08db)
+*  Resolve Windows manifest paths in the SDK (#2720) (0bd07ea6)
+
+##### Chores
+
+*  Epoch 4.1 defaults (#2717) (bf99d0c9)
+*  Reduce stackslib usage to the PoX signer code (#2711) (5b4625b1)
+*  Fix cargo audit (serde json) (#2716) (5ca795f0)
+
 # [4.2.0](https://github.com/stx-labs/clarinet/compare/v4.1.0...v4.2.0) (2026-12-03)
 
 ### New Features
