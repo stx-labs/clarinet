@@ -223,9 +223,11 @@ describe("a project with a requirement", () => {
     const api = http.createServer((request, response) => {
       requestedUrls.push(request.url ?? "");
       response.setHeader("content-type", "application/json");
-      response.end(
-        JSON.stringify({ source_code: source, block: { height: 1 }, clarity_version: null }),
-      );
+      const body =
+        request.url === "/v2/pox"
+          ? { epochs: [{ epoch_id: "Epoch20", start_height: 0 }] }
+          : { source_code: source, bitcoin_block: { height: 1 }, clarity_version: null };
+      response.end(JSON.stringify(body));
     });
     await new Promise<void>((resolve) => api.listen(0, "127.0.0.1", resolve));
     onTestFinished(() => void api.close());
@@ -237,6 +239,7 @@ describe("a project with a requirement", () => {
 
     expect(requestedUrls).toStrictEqual([
       `/extended/v3/smart-contracts/${nftTrait}?include=source_code`,
+      "/v2/pox",
     ]);
     expect(functionNames(find(contracts, nftTrait).interface)).toStrictEqual([]);
     expect(fs.readFileSync(cachedSource, "utf8")).toBe(source);
