@@ -3,6 +3,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use clarinet_defaults::DEFAULT_EPOCH;
 use clarinet_files::{FileAccessor, NetworkManifest, ProjectManifest, StacksNetwork};
 use clarity::boot_util::boot_code_id;
 use clarity::vm::analysis::contract_interface_builder::ContractInterface;
@@ -60,7 +61,8 @@ pub struct ProjectContract {
 }
 
 /// Lists the contracts of a project, the requirements they need and the boot
-/// contracts, ordered by kind and then by name.
+/// contracts of every epoch up to the default one, ordered by kind and then
+/// by name.
 ///
 /// The project is read as a simnet session reads it: a requirement missing
 /// from the cache is fetched and cached, and `Devnet.toml` is loaded in full.
@@ -187,13 +189,23 @@ impl Analysis {
         .await?;
         DiagnosticsDigest::check(&generated, &deployment)?;
 
-        let analyzed = setup_session_with_deployment(
+        let mut analyzed = setup_session_with_deployment(
             manifest,
             &mut deployment,
             Some(&generated.asts),
             false,
             environment,
         );
+
+        // The plan stops at the epoch of its last contract. Simnet deploys
+        // the boot contracts of the later epochs when a test moves to them.
+        let session = &mut analyzed.session;
+        let has_local_boot_contracts = !session.settings.repl_settings.remote_data.enabled;
+        if has_local_boot_contracts
+            && session.interpreter.datastore.get_current_epoch() < DEFAULT_EPOCH
+        {
+            session.update_epoch(DEFAULT_EPOCH);
+        }
 
         // The digest only reports the contracts of the project.
         let failed_boot_contracts = analyzed

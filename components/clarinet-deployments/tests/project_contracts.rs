@@ -314,6 +314,14 @@ fn function_names(interface: &ContractInterface) -> Vec<&str> {
     names
 }
 
+fn boot_contract_ids(contracts: &[ProjectContract]) -> Vec<&str> {
+    contracts
+        .iter()
+        .filter(|contract| contract.kind == ContractKind::Boot)
+        .map(|contract| contract.contract_id.simnet.as_str())
+        .collect()
+}
+
 #[tokio::test]
 async fn each_kind_is_listed_with_its_id_on_every_network() {
     let project = Project::new(
@@ -725,6 +733,30 @@ async fn overridden_boot_contract_is_only_on_simnet() {
     assert_eq!(
         pox_3.contract_id.mainnet,
         Some(format!("{BOOT_MAINNET_DEPLOYER}.pox-3"))
+    );
+}
+
+#[tokio::test]
+async fn boot_contracts_do_not_depend_on_the_epochs_of_the_project() {
+    // A contract with no epoch is deployed in one of the first epochs.
+    let early = Project::new(
+        indoc! {r#"
+            [contracts.early]
+            path = "contracts/early.clar"
+        "#},
+        &[],
+        PLAIN_SETTINGS,
+    );
+    let source_path = early.dir.path().join("contracts/early.clar");
+    fs::write(source_path, APP_WITHOUT_SIMNET_CODE).unwrap();
+    let latest = Project::new("", &[("app", APP_WITHOUT_SIMNET_CODE)], PLAIN_SETTINGS);
+    let server = mock_contracts(&[]).await;
+
+    let early_contracts = early.list(&server).await;
+    let latest_contracts = latest.list(&server).await;
+    assert_eq!(
+        boot_contract_ids(&early_contracts),
+        boot_contract_ids(&latest_contracts)
     );
 }
 
