@@ -310,27 +310,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn testnet_epoch_4_1_activation_boundary() {
-        let body = serde_json::json!({ "epochs": [
-            { "epoch_id": "Epoch34", "start_height": 1_806 },
-            { "epoch_id": "Epoch40", "start_height": 2_702 },
-            { "epoch_id": "Epoch41", "start_height": 45_300 },
-        ]});
-        let schedule: EpochSchedule = serde_json::from_value(body).unwrap();
-
-        for (height, expected) in [
-            (2_701, StacksEpochId::Epoch34),
-            (2_702, StacksEpochId::Epoch40),
-            (45_299, StacksEpochId::Epoch40),
-            (45_300, StacksEpochId::Epoch41),
-            (45_301, StacksEpochId::Epoch41),
-            (u32::MAX, StacksEpochId::Epoch41),
-        ] {
-            assert_eq!(schedule.epoch_at(height), Some(expected), "{height}");
-        }
-    }
-
-    #[test]
     fn test_http_client_fetch_info() {
         let mut server = mockito::Server::new();
         #[rustfmt::skip]

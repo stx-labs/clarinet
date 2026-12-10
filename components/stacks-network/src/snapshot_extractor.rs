@@ -1,8 +1,10 @@
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::Sender;
+use std::sync::LazyLock;
 use std::{fmt, fs};
 
+use clarinet_deployments::types::BurnchainEpochConfig;
 use clarinet_files::{
     DevnetConfig, DEFAULT_BITCOIN_NODE_IMAGE, DEFAULT_STACKS_NODE_IMAGE,
     DEFAULT_STACKS_SIGNER_IMAGE,
@@ -16,8 +18,14 @@ use crate::DevnetEvent;
 
 const DEVNET_SNAPSHOT: &[u8] = include_bytes!("../data/devnet_default_snapshot.tar.gz");
 
-/// The images a snapshot was built with. Written to the ready marker, since chainstate
-/// from other versions may not be readable (Bitcoin Core 28+ obfuscates block files).
+// Snapshot creation and reuse both require the default epoch schedule.
+static SNAPSHOT_EPOCH_SCHEDULE: LazyLock<String> = LazyLock::new(|| {
+    toml::to_string(&BurnchainEpochConfig::from(&DevnetConfig::default()))
+        .expect("the default epoch schedule is serializable")
+});
+
+/// The images a snapshot was built with. The cache key and ready marker also
+/// include the default epoch schedule, so upgrades cannot reuse an old chainstate.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SnapshotImages<'a> {
     pub bitcoin_node: &'a str,
@@ -35,7 +43,7 @@ impl SnapshotImages<'static> {
 }
 
 impl SnapshotImages<'_> {
-    /// Snapshots are cached per image set, so building one doesn't evict another.
+    /// Keep snapshots for different image sets and epoch schedules separate.
     pub fn cache_dir(&self, cache_root: &Path) -> PathBuf {
         cache_root.join(Hash160::from_data(self.to_string().as_bytes()).to_hex())
     }
@@ -60,7 +68,8 @@ impl fmt::Display for SnapshotImages<'_> {
         } = self;
         writeln!(f, "bitcoin_node_image_url = \"{bitcoin_node}\"")?;
         writeln!(f, "stacks_node_image_url = \"{stacks_node}\"")?;
-        writeln!(f, "stacks_signer_image_url = \"{stacks_signer}\"")
+        writeln!(f, "stacks_signer_image_url = \"{stacks_signer}\"")?;
+        write!(f, "{}", *SNAPSHOT_EPOCH_SCHEDULE)
     }
 }
 
@@ -169,7 +178,7 @@ mod tests {
     #[test]
     fn marker_lists_every_image() {
         let marker = SnapshotImages::DEFAULT.to_string();
-        assert_eq!(marker.lines().count(), 3);
+        assert!(marker.contains(SNAPSHOT_EPOCH_SCHEDULE.as_str()));
         assert!(marker.contains(&format!("\"{DEFAULT_BITCOIN_NODE_IMAGE}\"")));
         assert!(marker.contains(&format!("\"{DEFAULT_STACKS_NODE_IMAGE}\"")));
         assert!(marker.contains(&format!("\"{DEFAULT_STACKS_SIGNER_IMAGE}\"")));
@@ -206,6 +215,25 @@ mod tests {
         let default = SnapshotImages::DEFAULT.to_string();
         let plan = SnapshotPlan::new(Some(&default), &CUSTOM);
         assert_eq!(plan, SnapshotPlan::RunFromGenesis);
+    }
+
+    #[test]
+    fn snapshots_without_the_current_schedule_are_not_reused() {
+        for images in [SnapshotImages::DEFAULT, CUSTOM] {
+            let marker = images.to_string();
+            let legacy_marker = marker.lines().take(3).collect::<Vec<_>>().join("\n") + "\n";
+            let old_schedule = marker.replace(
+                &format!("start_height = {}", clarinet_files::DEFAULT_EPOCH_4_1),
+                "start_height = 164",
+            );
+            let expected = if images == SnapshotImages::DEFAULT {
+                SnapshotPlan::ExtractEmbedded
+            } else {
+                SnapshotPlan::RunFromGenesis
+            };
+            assert_eq!(SnapshotPlan::new(Some(&legacy_marker), &images), expected);
+            assert_eq!(SnapshotPlan::new(Some(&old_schedule), &images), expected);
+        }
     }
 
     #[test]
@@ -290,7 +318,7 @@ mod tests {
         assert_eq!(
             images,
             SnapshotImages::DEFAULT.to_string(),
-            "Regenerate data/devnet_default_snapshot.tar.gz after changing the default images"
+            "Regenerate data/devnet_default_snapshot.tar.gz after changing default images or epochs"
         );
     }
 }

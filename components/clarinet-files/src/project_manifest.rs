@@ -327,8 +327,8 @@ impl ProjectManifest {
             Err(e) => return Err(format!("unable to parse path {contract_path} ({e})")),
         };
 
-        let (epoch, parsed_clarity_version) =
-            get_epoch_and_clarity_version(epoch, clarity_version)?;
+        let (epoch, parsed_clarity_version) = get_epoch_and_clarity_version(epoch, clarity_version)
+            .map_err(|error| format!("Contract `{contract_name}`: {error}"))?;
 
         config_contracts.insert(
             contract_name.to_string(),
@@ -908,6 +908,24 @@ mod tests {
             &PathBuf::from("/tmp/clarinet.toml"),
             false,
         )
+    }
+
+    #[test]
+    fn test_incompatible_epoch_and_version_error_names_contract() {
+        let error = parse_manifest(indoc! {r#"
+            [project]
+            name = "historical"
+            [contracts.pinned-contract]
+            path = "contracts/pinned-contract.clar"
+            epoch = "4.0"
+            clarity_version = 7
+        "#})
+        .unwrap_err();
+
+        assert_eq!(
+            error,
+            "Contract `pinned-contract`: Clarity 7 can not be used with 4.0"
+        );
     }
 
     #[test]

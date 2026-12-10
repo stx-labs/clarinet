@@ -69,7 +69,7 @@ pub const DEFAULT_EPOCH_3_2: u64 = 146;
 pub const DEFAULT_EPOCH_3_3: u64 = 148;
 pub const DEFAULT_EPOCH_3_4: u64 = 150;
 pub const DEFAULT_EPOCH_4_0: u64 = 162;
-pub const DEFAULT_EPOCH_4_1: u64 = 164;
+pub const DEFAULT_EPOCH_4_1: u64 = 170;
 
 // Currently, the pox-4 contract has these values hardcoded:
 // https://github.com/stacks-network/stacks-core/blob/e09ab931e2f15ff70f3bb5c2f4d7afb[…]42bd7bec6/stackslib/src/chainstate/stacks/boot/pox-testnet.clar
@@ -1094,10 +1094,10 @@ fn prompt_password(_prompt: String) -> std::io::Result<String> {
 mod tests {
     use clarinet_defaults::DEFAULT_EPOCH;
 
-    use super::{DevnetConfigFile, DEFAULT_MINER_WALLET_NAME};
+    use super::{DevnetConfigFile, DEFAULT_EPOCH_4_1, DEFAULT_MINER_WALLET_NAME};
     use crate::{
         DevnetConfig, NetworkManifest, NetworkManifestFile, StacksNetwork, StacksNodeEventObserver,
-        DEFAULT_BITCOIN_NODE_IMAGE,
+        DEFAULT_BITCOIN_NODE_IMAGE, DEFAULT_STACKS_NODE_IMAGE, DEFAULT_STACKS_SIGNER_IMAGE,
     };
 
     fn try_parse_devnet_settings(settings: &str) -> Result<DevnetConfig, String> {
@@ -1143,8 +1143,8 @@ mod tests {
     fn epoch_4_1_schedule_defaults_and_overrides_round_trip() {
         let settings = "[network]\nname = \"devnet\"\n";
         let default = parse_devnet_settings(settings);
-        assert_eq!(default.epoch_4_1, Some(164));
-        assert_eq!(DevnetConfig::default().epoch_4_1, Some(164));
+        assert_eq!(default.epoch_4_1, Some(DEFAULT_EPOCH_4_1));
+        assert_eq!(DevnetConfig::default().epoch_4_1, Some(DEFAULT_EPOCH_4_1));
         let config = parse_devnet_settings(&format!("{settings}[devnet]\nepoch_4_1 = 200\n"));
         assert_eq!(config.epoch_4_1, Some(200));
         assert_eq!(config.epoch_4_0, default.epoch_4_0);
@@ -1317,6 +1317,28 @@ mod tests {
                     events_keys: vec!["burn_blocks".into(), "memtx".into()],
                 },
             ]
+        );
+    }
+
+    #[test]
+    fn test_default_stacks_docker_images_version() {
+        let epoch = DEFAULT_EPOCH.to_string();
+
+        let default_node_version = DEFAULT_STACKS_NODE_IMAGE
+            .split(':')
+            .nth(1)
+            .expect("Default Stacks node image should contain a version tag");
+        assert!(
+            default_node_version.starts_with(epoch.as_str()),
+            "The default Stacks node image {DEFAULT_STACKS_NODE_IMAGE} does not start with {epoch}"
+        );
+
+        let default_signer_version = DEFAULT_STACKS_SIGNER_IMAGE
+            .split(':')
+            .nth(1)
+            .expect("Default Stacks signer image should contain a version tag");
+        assert!(default_signer_version.starts_with(epoch.as_str()),
+            "The default Stacks signer image {DEFAULT_STACKS_SIGNER_IMAGE} does not start with {epoch}"
         );
     }
 

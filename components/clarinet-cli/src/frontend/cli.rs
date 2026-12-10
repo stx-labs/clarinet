@@ -967,6 +967,7 @@ pub fn main() {
                                 );
                                 break;
                             }
+                            DeploymentEvent::PreEpoch41PublishesCompleted => {}
                         }
                     }
                 } else {

@@ -13,7 +13,7 @@ use clarinet_deployments::types::{
     RequirementPublishSpecification, TransactionPlanSpecification, TransactionSpecification,
     TransactionsBatchSpecification,
 };
-use clarinet_files::{NetworkManifest, NetworkManifestFile, StacksNetwork, DEFAULT_EPOCH_4_1};
+use clarinet_files::{NetworkManifest, NetworkManifestFile, StacksNetwork};
 use clarinet_utils::DEFAULT_DEPLOYER_MNEMONIC as DEPLOYER_MNEMONIC;
 use clarity::codec::StacksMessageCodec;
 use clarity::vm::types::{PrincipalData, QualifiedContractIdentifier, StandardPrincipalData};
@@ -126,11 +126,11 @@ fn json_mock(server: &mut ServerGuard, path: &str, status: usize, body: impl AsR
         .with_body(body)
 }
 
-/// The tip of the epoch 4.0 snapshot, one burn block before the default epoch 4.1,
-/// which no longer publishes the Clarity 3 these contracts pin. Polled repeatedly.
-fn mock_node_info(server: &mut ServerGuard) -> Mock {
+/// Poll the first deployment height, not the snapshot's tip. The previous
+/// snapshot resumed at 166; the regenerated snapshot resumes at 168.
+fn mock_node_info(server: &mut ServerGuard, burn_block_height: u64) -> Mock {
     let info = NodeInfo {
-        burn_block_height: DEFAULT_EPOCH_4_1 - 1,
+        burn_block_height,
         stacks_tip_height: 70,
         ..Default::default()
     };
@@ -219,10 +219,11 @@ fn run_deployment(stacks_node_url: &str) -> Vec<DeploymentEvent> {
     events
 }
 
-#[test]
-fn snapshot_deployment_skips_published_requirements_and_uses_node_nonces() {
+#[test_case::test_case(166; "previous_snapshot")]
+#[test_case::test_case(168; "regenerated_snapshot")]
+fn snapshot_deployment_skips_published_requirements_and_uses_node_nonces(burn_height: u64) {
     let mut server = Server::new();
-    let node_info = mock_node_info(&mut server);
+    let node_info = mock_node_info(&mut server, burn_height);
     let deployer_nonce = mock_deployer_nonce(&mut server, SNAPSHOT_DEPLOYER_NONCE);
 
     // Already in the snapshot: must be skipped, not republished.

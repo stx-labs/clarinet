@@ -1,7 +1,6 @@
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 
-use clarinet_defaults::DEFAULT_CLARITY_VERSION;
 use clarinet_files::{paths, DevnetConfig, FileAccessor, StacksNetwork};
 use clarity::types::StacksEpochId;
 use clarity::util::hash::{hex_bytes, to_hex, Sha256Sum};
@@ -631,15 +630,7 @@ impl ContractPublishSpecification {
             .ok_or_else(|| format!("unable to parse path '{}'", specs.path))?;
 
         let source = paths::read_content_as_utf8(&location)?;
-        // Saved versioned project publishes used this default regardless of the batch label.
-        let clarity_version = match specs.clarity_version {
-            None if epoch >= StacksEpochId::Epoch21
-                && !epoch.rejects_versioned_smart_contracts() =>
-            {
-                DEFAULT_CLARITY_VERSION
-            }
-            version => try_clarity_version_from_option(version, epoch)?,
-        };
+        let clarity_version = try_clarity_version_from_option(specs.clarity_version, epoch)?;
 
         Ok(ContractPublishSpecification {
             contract_name,
@@ -1561,7 +1552,8 @@ impl TransactionPlanSpecification {
 
 #[cfg(test)]
 mod tests {
-    use indoc::indoc;
+    use clarinet_files::DEFAULT_EPOCH_4_1;
+    use indoc::{formatdoc, indoc};
     use pretty_assertions::assert_eq;
 
     use super::*;
@@ -1602,32 +1594,39 @@ mod tests {
         ] {
             for epoch in [
                 None,
+                Some(EpochSpec::Epoch2_0),
+                Some(EpochSpec::Epoch2_1),
                 Some(EpochSpec::Epoch3_0),
                 Some(EpochSpec::Epoch4_0),
                 Some(EpochSpec::Epoch4_1),
             ] {
-                let transaction = if network == StacksNetwork::Simnet {
-                    TransactionSpecificationFile::EmulatedContractPublish(
-                        EmulatedContractPublishSpecificationFile {
-                            contract_name: "contract".into(),
-                            emulated_sender: sender.into(),
-                            path: "contract.clar".into(),
-                            clarity_version: None,
-                            remap_principals: None,
-                        },
-                    )
-                } else {
-                    TransactionSpecificationFile::ContractPublish(
-                        ContractPublishSpecificationFile {
-                            contract_name: "contract".into(),
-                            expected_sender: sender.into(),
-                            path: "contract.clar".into(),
-                            clarity_version: None,
-                            cost: 0,
-                            anchor_block_only: None,
-                        },
-                    )
-                };
+                let transactions = [None, Some(1)]
+                    .into_iter()
+                    .map(|clarity_version| {
+                        if network == StacksNetwork::Simnet {
+                            TransactionSpecificationFile::EmulatedContractPublish(
+                                EmulatedContractPublishSpecificationFile {
+                                    contract_name: "contract".into(),
+                                    emulated_sender: sender.into(),
+                                    path: "contract.clar".into(),
+                                    clarity_version,
+                                    remap_principals: None,
+                                },
+                            )
+                        } else {
+                            TransactionSpecificationFile::ContractPublish(
+                                ContractPublishSpecificationFile {
+                                    contract_name: "contract".into(),
+                                    expected_sender: sender.into(),
+                                    path: "contract.clar".into(),
+                                    clarity_version,
+                                    cost: 0,
+                                    anchor_block_only: None,
+                                },
+                            )
+                        }
+                    })
+                    .collect();
                 let file = DeploymentSpecificationFile {
                     id: None,
                     name: "test".into(),
@@ -1641,7 +1640,7 @@ mod tests {
                         batches: vec![TransactionsBatchSpecificationFile {
                             id: 0,
                             epoch,
-                            transactions: vec![transaction],
+                            transactions,
                         }],
                     }),
                 };
@@ -1652,17 +1651,27 @@ mod tests {
                     None,
                 )
                 .unwrap();
-                let expected = match (&network, epoch) {
-                    (StacksNetwork::Simnet, Some(EpochSpec::Epoch3_0)) => ClarityVersion::Clarity3,
-                    (StacksNetwork::Simnet, Some(EpochSpec::Epoch4_0)) => ClarityVersion::Clarity6,
+                let expected = match epoch {
+                    Some(EpochSpec::Epoch2_0) => ClarityVersion::Clarity1,
+                    Some(EpochSpec::Epoch2_1) => ClarityVersion::Clarity2,
+                    Some(EpochSpec::Epoch3_0) => ClarityVersion::Clarity3,
+                    Some(EpochSpec::Epoch4_0) => ClarityVersion::Clarity6,
                     _ => ClarityVersion::Clarity7,
                 };
-                let version = match &deployment.plan.batches[0].transactions[0] {
-                    TransactionSpecification::ContractPublish(spec) => spec.clarity_version,
-                    TransactionSpecification::EmulatedContractPublish(spec) => spec.clarity_version,
-                    _ => unreachable!(),
-                };
-                assert_eq!(version, expected, "{network:?} {epoch:?}");
+                for (transaction, expected) in deployment.plan.batches[0]
+                    .transactions
+                    .iter()
+                    .zip([expected, ClarityVersion::Clarity1])
+                {
+                    let version = match transaction {
+                        TransactionSpecification::ContractPublish(spec) => spec.clarity_version,
+                        TransactionSpecification::EmulatedContractPublish(spec) => {
+                            spec.clarity_version
+                        }
+                        _ => unreachable!(),
+                    };
+                    assert_eq!(version, expected, "{network:?} {epoch:?}");
+                }
             }
         }
     }
@@ -1751,11 +1760,14 @@ mod tests {
     #[test]
     fn epoch_4_1_schedule_defaults_and_preserves_history() {
         let mut config = DevnetConfig::default();
-        assert_eq!(EpochSpec::Epoch4_1.start_height(&config), Some(164));
+        assert_eq!(
+            EpochSpec::Epoch4_1.start_height(&config),
+            Some(DEFAULT_EPOCH_4_1)
+        );
         let default = BurnchainEpochConfig::from(&config);
         let epoch = default.burnchain.epochs.last().unwrap();
         assert_eq!(epoch.epoch_name, EpochSpec::Epoch4_1);
-        assert_eq!(epoch.start_height, 164);
+        assert_eq!(epoch.start_height, DEFAULT_EPOCH_4_1);
         config.epoch_4_1 = None;
         let historical = BurnchainEpochConfig::from(&config);
         assert!(!historical
@@ -1810,7 +1822,7 @@ mod tests {
 
         assert_eq!(
             epoch_config_toml,
-            indoc! { r#"
+            formatdoc! { r#"
                 [[burnchain.epochs]]
                 epoch_name = "2.0"
                 start_height = 1
@@ -1865,7 +1877,7 @@ mod tests {
 
                 [[burnchain.epochs]]
                 epoch_name = "4.1"
-                start_height = 164
+                start_height = {DEFAULT_EPOCH_4_1}
                 "#
             }
         );
