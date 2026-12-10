@@ -237,12 +237,14 @@ fn deploy_on_simnet(
     let mut analyzed =
         setup_session_with_deployment(manifest, deployment, Some(asts), false, environment);
 
-    // The plan stops at the epoch of its last contract. Simnet deploys the
-    // boot contracts of the later epochs when a test moves to them.
     let session = &mut analyzed.session;
-    let has_local_boot_contracts = !session.settings.repl_settings.remote_data.enabled;
-    if has_local_boot_contracts && session.interpreter.datastore.get_current_epoch() < DEFAULT_EPOCH
-    {
+    if session.settings.repl_settings.remote_data.enabled {
+        // The boot contracts are the ones of the remote chain. The session
+        // still deploys those of the epochs that the plan moves it through.
+        session.boot_contracts = Default::default();
+    } else if session.interpreter.datastore.get_current_epoch() < DEFAULT_EPOCH {
+        // The plan stops at the epoch of its last contract. Simnet deploys the
+        // boot contracts of the later epochs when a test moves to them.
         session.update_epoch(DEFAULT_EPOCH);
     }
 

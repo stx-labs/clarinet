@@ -12,11 +12,13 @@ use clarinet_deployments::project_contracts::{
 use clarinet_deployments::types::TransactionSpecification;
 use clarinet_files::{compute_addresses, ProjectManifest, StacksNetwork, DEFAULT_DERIVATION_PATH};
 use clarinet_utils::DEFAULT_DEPLOYER_MNEMONIC as TEST_MNEMONIC;
+use clarity::types::StacksEpochId;
 use clarity::vm::analysis::contract_interface_builder::ContractInterface;
 use clarity_repl::utils::Environment;
 use indoc::{formatdoc, indoc};
 use mockito::{Server, ServerGuard};
 use tempfile::TempDir;
+use test_case::test_case;
 
 const DEPLOYER: &str = "ST1PQHQKV0RJXZFY1DGX8MNSNYVE3VGZJSRTPGZGM";
 const SBTC_MAINNET_DEPLOYER: &str = "SM3VDXK3WZZSA84XXFKAFAF15NNZX32CTSG82JFQ4";
@@ -42,6 +44,9 @@ const PLAIN_SETTINGS: &[&str] = &["Devnet", "Testnet", "Mainnet"];
 
 const REMOTE_TIP_HEIGHT: u32 = 556_946;
 const TESTNET_NETWORK_ID: u32 = 0x8000_0000;
+// A session that moves from this epoch to the default one deploys boot
+// contracts on the way.
+const EARLIER_EPOCH: StacksEpochId = StacksEpochId::Epoch30;
 
 const APP_CALLING_NFT_TRAIT: &str = indoc! {"
     (define-read-only (get-one)
@@ -245,9 +250,9 @@ async fn mock_contracts(contract_ids: &[&str]) -> ServerGuard {
     mock_api(&contracts).await
 }
 
-/// A testnet node at `REMOTE_TIP_HEIGHT`, in the default epoch, serving what a
+/// A testnet node at `REMOTE_TIP_HEIGHT`, in `epoch`, serving what a
 /// session with remote data reads when it starts and nothing else.
-async fn mock_node() -> ServerGuard {
+async fn mock_node(epoch: StacksEpochId) -> ServerGuard {
     let mut server = Server::new_async().await;
     // The client retries on the 501 that mockito answers by default.
     server
@@ -278,7 +283,7 @@ async fn mock_node() -> ServerGuard {
         ),
         (
             mockito::Matcher::from("/v2/pox"),
-            serde_json::json!({"epochs": [{"epoch_id": DEFAULT_EPOCH, "start_height": 875_000}]}),
+            serde_json::json!({"epochs": [{"epoch_id": epoch, "start_height": 875_000}]}),
         ),
         (
             mockito::Matcher::Regex("^/extended/v3/blocks/.*$".to_string()),
@@ -667,9 +672,11 @@ async fn settings_file_that_does_not_parse_is_an_error() {
     assert!(error.contains("Testnet.toml"), "{error}");
 }
 
+#[test_case(DEFAULT_EPOCH; "on a chain in the epoch of its contracts")]
+#[test_case(EARLIER_EPOCH; "on a chain in an earlier epoch")]
 #[tokio::test]
-async fn project_with_remote_data_lists_only_its_own_contracts() {
-    let server = mock_node().await;
+async fn project_with_remote_data_lists_only_its_own_contracts(remote_epoch: StacksEpochId) {
+    let server = mock_node(remote_epoch).await;
     let project = Project::new(
         &formatdoc! {r#"
             [repl.remote_data]
