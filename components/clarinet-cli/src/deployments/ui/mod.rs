@@ -44,6 +44,7 @@ pub fn start_ui(
             Ok(DeploymentEvent::Interrupted(message)) => {
                 break Err(message);
             }
+            Ok(DeploymentEvent::PreEpoch41PublishesCompleted) => {}
             Err(e) => break Err(format!("{e:?}")),
         }
     };

@@ -946,9 +946,10 @@ impl Session {
             let diagnostic = Diagnostic {
                 level: Level::Error,
                 message: bounded_format!(
-                    "{} can not be used with {}",
+                    "Contract `{}`: {} can not be used with epoch {}",
+                    contract.name,
                     contract.clarity_version,
-                    contract.epoch
+                    current_epoch
                 ),
                 spans: vec![],
                 suggestion: None,
@@ -2462,6 +2463,67 @@ mod tests {
             .is_err());
 
         assert_eq!(session.get_nonce(&addr).unwrap(), 0);
+    }
+
+    #[test]
+    fn latest_epoch_rejects_older_clarity_versions_with_contract_name() {
+        let mut session = Session::new_without_boot_contracts(SessionSettings {
+            epoch_id: Some(StacksEpochId::Epoch41),
+            ..SessionSettings::default()
+        });
+        let deployer = "ST1SJ3DTE5DN7X54YDH5D64R3BCB6A2AG2ZQ8YPD5";
+        let sender = session.get_tx_sender();
+        let mut contract = ClarityContract {
+            name: "pinned-contract".parse().unwrap(),
+            code_source: ClarityCodeSource::ContractInMemory(
+                "(define-public (hello) (ok true))".into(),
+            ),
+            deployer: ContractDeployer::Address(deployer.into()),
+            clarity_version: ClarityVersion::Clarity6,
+            epoch: Epoch::Latest,
+            skip_analysis: false,
+        };
+        let contract_id = contract.expect_resolved_contract_identifier(None);
+
+        for version in ClarityVersion::ALL
+            .iter()
+            .copied()
+            .filter(|version| *version < ClarityVersion::Clarity7)
+        {
+            contract.clarity_version = version;
+            for skip_analysis in [false, true] {
+                contract.skip_analysis = skip_analysis;
+                let error = session
+                    .deploy_contract_with_inclusion(
+                        &contract,
+                        false,
+                        None,
+                        PostConditionCheck::Unchecked,
+                        None,
+                    )
+                    .unwrap_err();
+                assert_eq!(
+                    error.inclusion,
+                    crate::repl::interpreter::BlockInclusion::Rejected
+                );
+                assert_eq!(
+                    error.diagnostics[0].diagnostic.message.to_string(),
+                    format!("Contract `pinned-contract`: {version} can not be used with epoch 4.1")
+                );
+                assert_eq!(session.get_tx_sender(), sender);
+                assert_eq!(session.get_nonce(&principal(deployer)).unwrap(), 0);
+                assert!(!session.contracts.contains_key(&contract_id));
+            }
+        }
+
+        session.update_epoch(StacksEpochId::Epoch40);
+        contract.epoch = Epoch::Specific(StacksEpochId::Epoch40);
+        contract.clarity_version = ClarityVersion::Clarity6;
+        contract.skip_analysis = false;
+        session
+            .deploy_contract(&contract, false, None, PostConditionCheck::Unchecked)
+            .unwrap();
+        assert!(session.contracts.contains_key(&contract_id));
     }
 
     #[test]

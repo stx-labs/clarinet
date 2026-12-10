@@ -46,7 +46,7 @@ afterEach(() => {
 
 describe("sbtc funding", () => {
   it("boots in the latest epoch, since no contract pins an earlier one", () => {
-    expect(simnet.currentEpoch).toBe("4.0");
+    expect(simnet.currentEpoch).toBe("4.1");
   });
 
   it("automatically deployed the sbtc contracts", () => {

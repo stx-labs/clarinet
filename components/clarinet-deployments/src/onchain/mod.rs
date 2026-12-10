@@ -266,6 +266,7 @@ pub enum TransactionCheck {
 pub enum DeploymentEvent {
     TransactionUpdate(TransactionTracker),
     Interrupted(String),
+    PreEpoch41PublishesCompleted,
     DeploymentCompleted,
 }
 
@@ -882,11 +883,30 @@ pub fn apply_on_chain_deployment(
         }
     };
 
+    let is_pre_epoch41_publish_batch = |epoch: EpochSpec, batch: &[TransactionTracker]| {
+        StacksEpochId::from(epoch) < StacksEpochId::Epoch41
+            && batch.iter().any(|tracker| {
+                matches!(
+                    &tracker.status,
+                    TransactionStatus::Encoded(transaction, _)
+                        if matches!(transaction.payload, TransactionPayload::SmartContract(..))
+                )
+            })
+    };
+    let mut pre_epoch41_batches_remaining = batches
+        .iter()
+        .filter(|(epoch, batch)| is_pre_epoch41_publish_batch(*epoch, batch))
+        .count();
+    if pre_epoch41_batches_remaining == 0 {
+        let _ = deployment_event_tx.send(DeploymentEvent::PreEpoch41PublishesCompleted);
+    }
+
     // Phase 2: we submit all the transactions previously encoded,
     // and wait for their inclusion in a block before moving to the next batch.
     let mut current_block_height = 0;
     let mut current_bitcoin_block_height = 0;
     for (epoch, batch) in batches.into_iter() {
+        let has_pre_epoch41_publish = is_pre_epoch41_publish_batch(epoch, &batch);
         if deployment.network == StacksNetwork::Devnet {
             // Devnet only: ensure we've reached the appropriate epoch for this batch
             let devnet = network_manifest.devnet.as_ref().unwrap();
@@ -1089,9 +1109,6 @@ pub fn apply_on_chain_deployment(
                         | TransactionCheck::NonceCheck(_, _) => {}
                     }
                 }
-            } else {
-                std::thread::sleep(std::time::Duration::from_secs(delay_between_checks));
-                continue;
             }
 
             last_stacks_chain_check_at_height = stacks_tip_height;
@@ -1099,6 +1116,12 @@ pub fn apply_on_chain_deployment(
 
             if !keep_looping {
                 break;
+            }
+        }
+        if has_pre_epoch41_publish {
+            pre_epoch41_batches_remaining -= 1;
+            if pre_epoch41_batches_remaining == 0 {
+                let _ = deployment_event_tx.send(DeploymentEvent::PreEpoch41PublishesCompleted);
             }
         }
     }
@@ -2046,5 +2069,148 @@ mod tests {
                 "(use-trait t '{destination}.trait) (contract-call? '{destination} f) (contract-call? .other f)"
             ),
         );
+    }
+}
+
+#[cfg(test)]
+mod tests_devnet_mining_progress {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::sync::mpsc::channel;
+    use std::sync::Arc;
+    use std::time::Duration;
+
+    use super::*;
+    use crate::types::{ContractPublishSpecification, TransactionsBatchSpecification};
+
+    #[test]
+    fn mixed_epoch_batches_release_activation_after_legacy_confirmation() {
+        let mut server = mockito::Server::new();
+        let mut file = toml::from_str(
+            "[network]\nname = 'devnet'\n[accounts.deployer]\n\
+             mnemonic = 'urge pulp usage sister evidence arrest palm math please chief egg abuse'\n\
+             balance = 1000000000\n[devnet]\n",
+        )
+        .unwrap();
+        let mut manifest = NetworkManifest::from_network_manifest_file(
+            &mut file,
+            &StacksNetwork::Devnet.get_networks(),
+            false,
+            None,
+        )
+        .unwrap();
+        let devnet = manifest.devnet.as_mut().unwrap();
+        devnet.epoch_4_0 = Some(160);
+        devnet.epoch_4_1 = Some(170);
+        let sender = manifest.accounts["deployer"].stx_address.clone();
+        let height = Arc::new(AtomicU64::new(166));
+        let info_height = height.clone();
+        let _info = server
+            .mock("GET", "/v2/info")
+            .with_body_from_request(move |_| {
+                let height = info_height.load(Ordering::SeqCst);
+                serde_json::to_vec(&stacks_rpc_client::rpc_client::NodeInfo {
+                    burn_block_height: height,
+                    stacks_tip_height: height,
+                    ..Default::default()
+                })
+                .unwrap()
+            })
+            .create();
+        let _nonce = server
+            .mock("GET", format!("/v2/accounts/{sender}").as_str())
+            .with_body(r#"{"balance":"0","nonce":0,"balance_proof":"","nonce_proof":""}"#)
+            .create();
+        let confirmed = server
+            .mock(
+                "GET",
+                format!("/v2/contracts/source/{sender}/legacy").as_str(),
+            )
+            .with_body(r#"{"source":"(ok true)","publish_height":166}"#)
+            .expect(1)
+            .create();
+        let modern = server
+            .mock(
+                "GET",
+                format!("/v2/contracts/source/{sender}/modern").as_str(),
+            )
+            .with_body(r#"{"source":"(ok true)","publish_height":171}"#)
+            .expect(1)
+            .create();
+        let posted = server
+            .mock("POST", "/v2/transactions")
+            .with_body(r#""txid""#)
+            .expect(2)
+            .create();
+        let publish = |name: &str, version| {
+            TransactionSpecification::ContractPublish(ContractPublishSpecification {
+                contract_name: name.parse().unwrap(),
+                expected_sender: PrincipalData::parse_standard_principal(&sender).unwrap(),
+                location: "test.clar".into(),
+                source: "(define-read-only (get-value) u1)".into(),
+                clarity_version: version,
+                cost: 0,
+                anchor_block_only: true,
+            })
+        };
+        let mut deployment = DeploymentSpecification {
+            id: 0,
+            name: "mixed".into(),
+            network: StacksNetwork::Devnet,
+            stacks_node: None,
+            bitcoin_node: None,
+            genesis: None,
+            plan: crate::types::TransactionPlanSpecification { batches: vec![] },
+            contracts: BTreeMap::new(),
+            contract_remaps: None,
+        };
+        deployment.plan.batches = vec![
+            TransactionsBatchSpecification {
+                id: 0,
+                epoch: Some(EpochSpec::Epoch4_0),
+                transactions: vec![publish("legacy", ClarityVersion::Clarity6)],
+            },
+            TransactionsBatchSpecification {
+                id: 1,
+                epoch: Some(EpochSpec::Epoch4_1),
+                transactions: vec![publish("modern", ClarityVersion::Clarity7)],
+            },
+        ];
+        let (events, received) = channel();
+        let (commands, command_rx) = channel();
+        commands.send(DeploymentCommand::Start).unwrap();
+        let rpc_url = server.url();
+        let worker = std::thread::spawn(move || {
+            apply_on_chain_deployment(
+                manifest,
+                deployment,
+                events,
+                command_rx,
+                Some(rpc_url.clone()),
+                Some(rpc_url),
+            );
+        });
+        let mut legacy_confirmed = false;
+        loop {
+            match received.recv_timeout(Duration::from_secs(3)).unwrap() {
+                DeploymentEvent::TransactionUpdate(tracker)
+                    if tracker.index == 0
+                        && matches!(tracker.status, TransactionStatus::Confirmed) =>
+                {
+                    legacy_confirmed = true;
+                }
+                DeploymentEvent::PreEpoch41PublishesCompleted => {
+                    assert!(legacy_confirmed);
+                    assert!(!modern.matched());
+                    height.store(171, Ordering::SeqCst);
+                }
+                DeploymentEvent::DeploymentCompleted => break,
+                DeploymentEvent::Interrupted(message) => panic!("{message}"),
+                _ => {}
+            }
+        }
+        worker.join().unwrap();
+        confirmed.assert();
+        modern.assert();
+        posted.assert();
     }
 }

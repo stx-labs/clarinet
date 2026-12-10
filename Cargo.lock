@@ -4054,6 +4054,7 @@ dependencies = [
  "clarinet-deployments",
  "clarinet-files",
  "clarity",
+ "clarity-repl",
  "colored",
  "crossbeam-channel",
  "crossterm",

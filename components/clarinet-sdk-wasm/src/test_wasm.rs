@@ -74,7 +74,7 @@ async fn it_rejects_a_high_s_signature_in_secp256k1_verify() {
 #[wasm_bindgen_test]
 async fn it_can_set_epoch() {
     let mut sdk = init_sdk().await;
-    // set_epoch("4.0") transitions from Epoch2_05, which advances the burn chain tip by 1.
+    // `set_epoch` transitions from Epoch2_05, which advances the burn chain tip by 1.
     assert_eq!(sdk.block_height(), 1);
     assert_eq!(sdk.current_epoch(), DEFAULT_EPOCH.to_string());
 }
@@ -263,10 +263,11 @@ async fn it_charges_a_nonce_for_a_call_the_access_preflight_rejects() {
     .unwrap();
     assert_eq!(sdk.get_account_nonce(SENDER).unwrap(), 1);
 
-    // Block execution permits read-only targets and charges the transaction nonce.
+    // Epoch 4.1 refuses a read-only target, but still includes the transaction
+    // and charges its nonce.
     let before = sdk.get_account_nonce(SENDER).unwrap();
-    let result = sdk.call_public_fn(&call("peek")).unwrap();
-    assert_tx_result(&result, ClarityValue::UInt(1));
+    let err = sdk.call_public_fn(&call("peek")).unwrap_err();
+    assert!(err.ends_with("is not public"), "got: {err}");
     assert_eq!(sdk.get_account_nonce(SENDER).unwrap(), before + 1);
 
     let before = sdk.get_account_nonce(SENDER).unwrap();
@@ -307,10 +308,11 @@ async fn it_charges_a_nonce_for_a_call_the_access_preflight_rejects() {
 
 #[wasm_bindgen_test]
 async fn it_gates_the_preflight_nonce_on_the_epoch_like_the_vm_does() {
-    // Calling a read-only or private function as a public function produces
+    // Calling a private function as a public function produces
     // `RuntimeCheckErrorKind::NoSuchPublicFunction`. Such transactions are
     // only included from epoch 2.1 onward. Verify that the cached-interface
-    // preflight applies the same epoch rule as the VM.
+    // preflight applies the same epoch rule as the VM. Read-only targets stay
+    // callable until epoch 4.1.
     const SENDER: &str = "ST1PQHQKV0RJXZFY1DGX8MNSNYVE3VGZJSRTPGZGM";
 
     for (epoch, is_included) in [
@@ -318,6 +320,7 @@ async fn it_gates_the_preflight_nonce_on_the_epoch_like_the_vm_does() {
         ("2.05", false),
         ("2.1", true),
         ("2.4", true),
+        ("4.0", true),
     ] {
         let js_noop = JsFunction::new_no_args("return");
         let mut sdk = SDK::new(js_noop, None);

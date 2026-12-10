@@ -31,8 +31,9 @@ afterEach(() => {
 describe("basic simnet interactions", () => {
   it("can use contract with latest epoch", () => {
     const contractInterfaces = simnet.getContractsInterfaces();
-    const counterContract = contractInterfaces.get(`${simnet.deployer}.counter`);
+    const latestContract = contractInterfaces.get(`${simnet.deployer}.multiplier-contract`);
 
-    expect(counterContract?.epoch).toBe("Epoch40");
+    expect(latestContract?.epoch).toBe("Epoch41");
+    expect(latestContract?.clarity_version).toBe("Clarity7");
   });
 });

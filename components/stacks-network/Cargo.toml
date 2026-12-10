@@ -34,6 +34,7 @@ hiro-system-kit = { path = "../hiro-system-kit", features = ["log"] }
 observer = { path = "../observer" }
 
 [dev-dependencies]
+clarity-repl = { path = "../clarity-repl" }
 mockito = { workspace = true }
 stacks-rpc-client = { path = "../stacks-rpc-client", features = ["mock"] }
 tempfile = { workspace = true }

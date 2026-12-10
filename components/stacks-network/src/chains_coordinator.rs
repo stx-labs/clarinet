@@ -56,7 +56,7 @@ use crate::orchestrator::{
 };
 use crate::snapshot_extractor::SnapshotImages;
 
-const SNAPSHOT_BURN_START_HEIGHT: u64 = 163;
+const SNAPSHOT_BURN_START_HEIGHT: u64 = 165;
 
 /// `sbtc-deposit` rejects anything smaller, so a shortfall below this cannot be minted.
 const SBTC_DUST_LIMIT: u128 = 546;
@@ -176,6 +176,11 @@ pub async fn start_chains_coordinator(
     ctx: Context,
 ) -> Result<(), String> {
     let boot_completed = Arc::new(AtomicBool::new(false));
+    let mining_gate = Arc::new(BootMiningGate {
+        epoch_4_1: config.devnet_config.epoch_4_1,
+        pre_epoch41_publishes_completed: AtomicBool::new(false),
+        deferred: tokio::sync::Mutex::new(false),
+    });
     let mut current_burn_height = if using_snapshot {
         SNAPSHOT_BURN_START_HEIGHT
     } else {
@@ -204,15 +209,18 @@ pub async fn start_chains_coordinator(
         &devnet_event_tx,
         Some(mining_command_tx.clone()),
         &boot_completed,
+        &mining_gate,
     );
 
-    fund_genesis_account(
-        &devnet_event_tx,
-        &config.services_map_hosts,
-        &config.accounts,
-        config.deployment_fee_rate,
-        &boot_completed,
-    );
+    if !create_new_snapshot {
+        fund_genesis_account(
+            &devnet_event_tx,
+            &config.services_map_hosts,
+            &config.accounts,
+            config.deployment_fee_rate,
+            &boot_completed,
+        );
+    }
 
     // Spawn event observer
     let (observer_event_tx, observer_event_rx) = crossbeam_channel::unbounded();
@@ -293,11 +301,13 @@ pub async fn start_chains_coordinator(
     // Spawn bitcoin miner controller
     let devnet_event_tx_moved = devnet_event_tx.clone();
     let devnet_config = config.clone();
+    let mining_gate_moved = mining_gate.clone();
     let _ = hiro_system_kit::thread_named("Bitcoin mining").spawn(move || {
         hiro_system_kit::create_basic_runtime().block_on(handle_bitcoin_mining(
             mining_command_rx,
             &devnet_config,
             &devnet_event_tx_moved,
+            &mining_gate_moved,
         ));
     });
 
@@ -554,13 +564,14 @@ pub async fn start_chains_coordinator(
                         // As the snapshot target gets closer, bitcoin blocks need to slow down.
                         std::thread::sleep(std::time::Duration::from_millis(4000));
                     }
-                    let res = mine_bitcoin_block(
-                        &config.services_map_hosts.bitcoin_node_host,
-                        config.devnet_config.bitcoin_node_username.as_str(),
-                        config.devnet_config.bitcoin_node_password.as_str(),
-                        config.devnet_config.miner_btc_address.as_str(),
-                    )
-                    .await;
+                    let res = mining_gate
+                        .mine(
+                            &config.services_map_hosts.bitcoin_node_host,
+                            &config.devnet_config.bitcoin_node_username,
+                            &config.devnet_config.bitcoin_node_password,
+                            &config.devnet_config.miner_btc_address,
+                        )
+                        .await;
                     if let Err(e) = res {
                         let _ = devnet_event_tx.send(DevnetEvent::error(e));
                     }
@@ -609,12 +620,26 @@ pub fn relay_devnet_protocol_deployment(
     devnet_event_tx: &Sender<DevnetEvent>,
     bitcoin_mining_tx: Option<Sender<BitcoinMiningCommand>>,
     boot_completed: &Arc<AtomicBool>,
+    mining_gate: &Arc<BootMiningGate>,
 ) {
     let devnet_event_tx = devnet_event_tx.clone();
     let boot_completed = boot_completed.clone();
+    let mining_gate = mining_gate.clone();
     let _ = hiro_system_kit::thread_named("Deployment monitoring").spawn(move || {
         while let Ok(event) = deployment_events_rx.recv() {
             match event {
+                DeploymentEvent::PreEpoch41PublishesCompleted => {
+                    let mut deferred = mining_gate.deferred.blocking_lock();
+                    mining_gate
+                        .pre_epoch41_publishes_completed
+                        .store(true, Ordering::SeqCst);
+                    if *deferred {
+                        *deferred = false;
+                        if let Some(bitcoin_mining_tx) = &bitcoin_mining_tx {
+                            let _ = bitcoin_mining_tx.send(BitcoinMiningCommand::Mine);
+                        }
+                    }
+                }
                 DeploymentEvent::TransactionUpdate(tracker) => {
                     if let TransactionStatus::Error(ref message) = tracker.status {
                         let _ = devnet_event_tx.send(DevnetEvent::error(message.into()));
@@ -1210,10 +1235,67 @@ pub async fn mine_bitcoin_block(
     Ok(())
 }
 
+/// Holds only the activation block until older publishes are confirmed.
+pub struct BootMiningGate {
+    epoch_4_1: Option<u64>,
+    pre_epoch41_publishes_completed: AtomicBool,
+    deferred: tokio::sync::Mutex<bool>,
+}
+
+impl BootMiningGate {
+    async fn mine(
+        &self,
+        bitcoin_node_host: &str,
+        bitcoin_node_username: &str,
+        bitcoin_node_password: &str,
+        miner_btc_address: &str,
+    ) -> Result<(), String> {
+        // The observer can lag Bitcoin, and both boot and controller paths can mine.
+        let mut deferred = self.deferred.lock().await;
+        if let Some(activation) = self.epoch_4_1 {
+            if !self.pre_epoch41_publishes_completed.load(Ordering::SeqCst) {
+                let response = reqwest::Client::builder()
+                    .timeout(Duration::from_secs(2))
+                    .build()
+                    .map_err(|e| format!("unable to build bitcoin RPC client: {e}"))?
+                    .post(format!("http://{bitcoin_node_host}"))
+                    .basic_auth(bitcoin_node_username, Some(bitcoin_node_password))
+                    .json(&json!({
+                        "jsonrpc": "1.0",
+                        "id": "stacks-network",
+                        "method": "getblockcount",
+                        "params": [],
+                    }))
+                    .send()
+                    .await
+                    .map_err(|e| format!("unable to read bitcoin height: {e}"))?
+                    .json::<serde_json::Value>()
+                    .await
+                    .map_err(|e| format!("unable to parse bitcoin height: {e}"))?;
+                let height = response["result"]
+                    .as_u64()
+                    .ok_or_else(|| format!("unable to read bitcoin height: {response}"))?;
+                if height.checked_add(1) == Some(activation) {
+                    *deferred = true;
+                    return Ok(());
+                }
+            }
+        }
+        mine_bitcoin_block(
+            bitcoin_node_host,
+            bitcoin_node_username,
+            bitcoin_node_password,
+            miner_btc_address,
+        )
+        .await
+    }
+}
+
 async fn handle_bitcoin_mining(
     mining_command_rx: Receiver<BitcoinMiningCommand>,
     config: &DevnetEventObserverConfig,
     devnet_event_tx: &Sender<DevnetEvent>,
+    mining_gate: &Arc<BootMiningGate>,
 ) {
     let stop_miner = Arc::new(AtomicBool::new(false));
     loop {
@@ -1230,6 +1312,7 @@ async fn handle_bitcoin_mining(
                 let stop_miner_reader = stop_miner.clone();
                 let devnet_event_tx_moved = devnet_event_tx.clone();
                 let config_moved = config.clone();
+                let mining_gate = mining_gate.clone();
                 let _ = hiro_system_kit::thread_named("Bitcoin mining runloop").spawn(move || {
                     let rt = hiro_system_kit::create_basic_runtime();
                     loop {
@@ -1239,15 +1322,15 @@ async fn handle_bitcoin_mining(
                                 .bitcoin_controller_block_time
                                 .into(),
                         ));
-                        let res = rt.block_on(mine_bitcoin_block(
+                        if stop_miner_reader.load(Ordering::SeqCst) {
+                            break;
+                        }
+                        let res = rt.block_on(mining_gate.mine(
                             &config_moved.services_map_hosts.bitcoin_node_host,
                             &config_moved.devnet_config.bitcoin_node_username,
                             &config_moved.devnet_config.bitcoin_node_password,
                             &config_moved.devnet_config.miner_btc_address,
                         ));
-                        if stop_miner_reader.load(Ordering::SeqCst) {
-                            break;
-                        }
                         if let Err(e) = res {
                             let _ = devnet_event_tx_moved.send(DevnetEvent::error(e));
                         }
@@ -1258,13 +1341,14 @@ async fn handle_bitcoin_mining(
                 stop_miner.store(true, Ordering::SeqCst);
             }
             BitcoinMiningCommand::Mine => {
-                let res = mine_bitcoin_block(
-                    &config.services_map_hosts.bitcoin_node_host,
-                    config.devnet_config.bitcoin_node_username.as_str(),
-                    config.devnet_config.bitcoin_node_password.as_str(),
-                    config.devnet_config.miner_btc_address.as_str(),
-                )
-                .await;
+                let res = mining_gate
+                    .mine(
+                        &config.services_map_hosts.bitcoin_node_host,
+                        &config.devnet_config.bitcoin_node_username,
+                        &config.devnet_config.bitcoin_node_password,
+                        &config.devnet_config.miner_btc_address,
+                    )
+                    .await;
                 if let Err(e) = res {
                     let _ = devnet_event_tx.send(DevnetEvent::error(e));
                 }
@@ -1354,7 +1438,7 @@ fn publish_pox5_stacking_transactions(
     let deploy_tx = stacks_rpc_client::crypto::build_contract_publish_transaction(
         &contract_name,
         POX5_SIGNER_MANAGER_SOURCE,
-        Some(clarity::vm::ClarityVersion::Clarity6),
+        None,
         nonce,
         fee,
         secret_key_bytes,
@@ -2023,5 +2107,175 @@ mod test_rpc_client {
             .unwrap_err();
 
         assert_eq!(error.to_string(), "no sortition at burn height 100");
+    }
+}
+
+#[cfg(test)]
+mod tests_boot_mining {
+    use super::*;
+
+    const MINER_ADDRESS: &str = "mvZtbibDAAA3WLpY7zXXFqRa3T4XSknBX7";
+
+    #[test]
+    fn activation_waits_for_legacy_publishes_but_not_epoch41_deployment() {
+        let mut server = mockito::Server::new();
+        let height = server
+            .mock("POST", "/")
+            .match_body(mockito::Matcher::PartialJson(
+                json!({"method": "getblockcount"}),
+            ))
+            .with_body(r#"{"result":169,"error":null,"id":"stacks-network"}"#)
+            .expect(1)
+            .create();
+        let mined = server
+            .mock("POST", "/")
+            .match_body(mockito::Matcher::PartialJson(
+                json!({"method": "generatetoaddress"}),
+            ))
+            .with_body(r#"{"result":[],"error":null,"id":"stacks-network"}"#)
+            .expect(1)
+            .create();
+        let gate = Arc::new(BootMiningGate {
+            epoch_4_1: Some(170),
+            pre_epoch41_publishes_completed: AtomicBool::new(false),
+            deferred: tokio::sync::Mutex::new(false),
+        });
+        let runtime = hiro_system_kit::create_basic_runtime();
+        let host = server.host_with_port();
+        runtime
+            .block_on(gate.mine(&host, "", "", MINER_ADDRESS))
+            .unwrap();
+        assert!(!mined.matched());
+        let (events, event_rx) = channel();
+        let (devnet_events, _) = channel();
+        let (mining, mining_rx) = channel();
+        let boot_completed = Arc::new(AtomicBool::new(false));
+        relay_devnet_protocol_deployment(
+            event_rx,
+            &devnet_events,
+            Some(mining),
+            &boot_completed,
+            &gate,
+        );
+        events
+            .send(DeploymentEvent::PreEpoch41PublishesCompleted)
+            .unwrap();
+        assert!(matches!(
+            mining_rx.recv_timeout(Duration::from_secs(2)).unwrap(),
+            BitcoinMiningCommand::Mine
+        ));
+        assert!(!boot_completed.load(Ordering::SeqCst));
+        runtime
+            .block_on(gate.mine(&host, "", "", MINER_ADDRESS))
+            .unwrap();
+        height.assert();
+        mined.assert();
+    }
+
+    #[test]
+    fn epoch41_at_snapshot_tip_does_not_block_mining() {
+        let mut server = mockito::Server::new();
+        let height = server
+            .mock("POST", "/")
+            .match_body(mockito::Matcher::PartialJson(
+                json!({"method": "getblockcount"}),
+            ))
+            .with_body(r#"{"result":163,"error":null,"id":"stacks-network"}"#)
+            .create();
+        let mined = server
+            .mock("POST", "/")
+            .match_body(mockito::Matcher::PartialJson(
+                json!({"method": "generatetoaddress"}),
+            ))
+            .with_body(r#"{"result":[],"error":null,"id":"stacks-network"}"#)
+            .expect(1)
+            .create();
+        let gate = BootMiningGate {
+            epoch_4_1: Some(163),
+            pre_epoch41_publishes_completed: AtomicBool::new(false),
+            deferred: tokio::sync::Mutex::new(false),
+        };
+        hiro_system_kit::create_basic_runtime()
+            .block_on(gate.mine(&server.host_with_port(), "", "", MINER_ADDRESS))
+            .unwrap();
+        height.assert();
+        mined.assert();
+    }
+
+    #[test]
+    fn signer_manager_publishes_unversioned_and_deploys_under_clarity7() {
+        use clarity::codec::StacksMessageCodec;
+        use clarity::types::StacksEpochId;
+        use clarity::vm::ClarityVersion;
+        use clarity_repl::repl::post_conditions::PostConditionCheck;
+        use clarity_repl::repl::{
+            ClarityCodeSource, ClarityContract, ContractDeployer, Epoch, Session, SessionSettings,
+        };
+
+        let mut session = Session::new(SessionSettings {
+            epoch_id: Some(StacksEpochId::Epoch41),
+            ..Default::default()
+        });
+        let contract = ClarityContract {
+            code_source: ClarityCodeSource::ContractInMemory(POX5_SIGNER_MANAGER_SOURCE.into()),
+            name: pox5_signer_manager_name(0).parse().unwrap(),
+            deployer: ContractDeployer::DefaultDeployer,
+            clarity_version: ClarityVersion::Clarity7,
+            epoch: Epoch::Specific(StacksEpochId::Epoch41),
+            skip_analysis: false,
+        };
+        session
+            .deploy_contract(&contract, false, None, PostConditionCheck::Unchecked)
+            .unwrap();
+
+        let mut server = mockito::Server::new();
+        let expected = stacks_rpc_client::crypto::build_contract_publish_transaction(
+            &pox5_signer_manager_name(0),
+            POX5_SIGNER_MANAGER_SOURCE,
+            None,
+            0,
+            1000,
+            &[1; 32],
+        );
+        let mut bytes = Vec::new();
+        expected.consensus_serialize(&mut bytes).unwrap();
+        let publish = server
+            .mock("POST", "/v2/transactions")
+            .match_body(bytes)
+            .with_body(r#""publish-txid""#)
+            .expect(1)
+            .create();
+        let calls = server
+            .mock("POST", "/v2/transactions")
+            .with_body(r#""call-txid""#)
+            .expect(2)
+            .create();
+        let source = server
+            .mock(
+                "GET",
+                "/v2/contracts/source/ST000000000000000000002AMW42H/pox5-signer-0",
+            )
+            .with_body("{}")
+            .expect(1)
+            .create();
+        let signer_key = StacksPrivateKey::from_slice(&[2; 32]).unwrap();
+        publish_pox5_stacking_transactions(Pox5StackingTxns {
+            stacks_rpc: &StacksRpc::new(&server.url()),
+            pox_contract_id: "ST000000000000000000002AMW42H.pox-5",
+            secret_key_bytes: &[1; 32],
+            signer_key: &signer_key,
+            nonce: 0,
+            fee: 1000,
+            stacking_order_index: 0,
+            extend_stacking: false,
+            stx_amount: 100_000_000,
+            duration: 1,
+            bitcoin_block_height: 166,
+            stx_address: "ST000000000000000000002AMW42H",
+        })
+        .unwrap();
+        publish.assert();
+        source.assert();
+        calls.assert();
     }
 }
