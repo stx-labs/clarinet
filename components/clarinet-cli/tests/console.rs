@@ -3,7 +3,8 @@ use std::process::{Command, Stdio};
 
 use clarinet_defaults::DEFAULT_CLARITY_VERSION;
 
-fn mock_remote_node(network_id: u32, height: u32) -> mockito::ServerGuard {
+/// A node that entered `epoch_id` at the Bitcoin height of its block.
+fn mock_remote_node(network_id: u32, height: u32, epoch_id: &str) -> mockito::ServerGuard {
     let mut server = mockito::Server::new();
 
     server
@@ -18,6 +19,18 @@ fn mock_remote_node(network_id: u32, height: u32) -> mockito::ServerGuard {
         .with_body(format!(
             r#"{{"network_id": {network_id}, "stacks_tip_height": {height}}}"#
         ))
+        .create();
+    server
+        .mock("GET", "/v2/pox")
+        .with_status(200)
+        .with_header("content-type", "application/json")
+        .with_body(
+            serde_json::json!({ "epochs": [
+                { "epoch_id": "Epoch20", "start_height": 0 },
+                { "epoch_id": epoch_id, "start_height": 100 },
+            ]})
+            .to_string(),
+        )
         .create();
     server
         .mock("GET", format!("/extended/v3/blocks/{height}").as_str())
@@ -87,9 +100,8 @@ fn can_set_epoch_in_empty_session() {
 
 #[test]
 fn can_init_console_with_mxs() {
-    let testnet = mock_remote_node(0x8000_0000, 50_000);
+    let testnet = mock_remote_node(0x8000_0000, 50_000, "Epoch40");
     let testnet_url = testnet.url();
-    // Height 50,000 is in epoch 4.0 on the Krypton testnet.
     let output = run_console_command(
         &[
             "--enable-remote-data",
@@ -109,7 +121,7 @@ fn can_init_console_with_mxs() {
     assert_eq!(output[2], "false");
 
     // Mainnet.
-    let mainnet = mock_remote_node(1, 907_820);
+    let mainnet = mock_remote_node(1, 907_820, "Epoch31");
     let mainnet_url = mainnet.url();
     let output = run_console_command(
         &[

@@ -1006,6 +1006,7 @@ pub async fn generate_default_deployment_with_cache(
     let mut queue = VecDeque::new();
 
     let mut contract_epochs = HashMap::new();
+    let mut epoch_schedules = requirements::EpochSchedules::default();
 
     let mut remaps = contract_remaps::resolve_contract_remaps(manifest, network)?;
     // Sources of remapped requirements, to compare against their destination.
@@ -1069,6 +1070,7 @@ pub async fn generate_default_deployment_with_cache(
                             &manifest.project.cache_location,
                             &file_accessor,
                             api_base_url,
+                            &mut epoch_schedules,
                         )
                         .await?;
 
@@ -2881,6 +2883,12 @@ mod tests {
             .with_status(200)
             .with_header("content-type", "application/json")
             .with_body(REMOTE_BLOCK)
+            .create();
+        let _epochs = server
+            .mock("GET", "/v2/pox")
+            .with_status(200)
+            .with_header("content-type", "application/json")
+            .with_body(r#"{"epochs": [{"epoch_id": "Epoch31", "start_height": 875000}]}"#)
             .create();
         let _sortition = server
             .mock("GET", "/v3/sortitions/burn_height/882262")
