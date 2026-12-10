@@ -12,7 +12,7 @@ export {
   type TransferSTX,
 } from "../../common/src/sdkProxyHelpers.js";
 
-import type { SDK } from "@stacks/clarinet-sdk-wasm";
+import type { ProjectContract, SDK } from "@stacks/clarinet-sdk-wasm";
 
 import { vfs } from "./vfs.js";
 import { Simnet, getSessionProxy } from "./sdkProxy.js";
@@ -21,6 +21,7 @@ import type { SyncDebugSimnet } from "./syncDebugSimnet.js";
 import { createSyncDebugSimnet } from "./syncDebugSimnet.js";
 
 export { type Simnet } from "./sdkProxy.js";
+export type { ContractKind, ProjectContract } from "@stacks/clarinet-sdk-wasm";
 
 const wasmModule = import("@stacks/clarinet-sdk-wasm");
 
@@ -62,6 +63,14 @@ export async function generateDeployement(manifestPath = "./Clarinet.toml") {
     console.warn(e)
     return false;
   }
+}
+
+export async function getProjectContracts(
+  manifestPath = "./Clarinet.toml",
+  options?: { apiUrl?: string },
+): Promise<ProjectContract[]> {
+  const simnet = await getSDK();
+  return simnet.getProjectContracts(process.cwd(), manifestPath, options?.apiUrl);
 }
 
 // load wasm only once and memoize it

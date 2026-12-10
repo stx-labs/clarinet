@@ -5,7 +5,7 @@ import { describe, expect, it, beforeEach, afterEach, afterAll, beforeAll } from
 
 // test the built package and not the source code
 // makes it simpler to handle wasm build
-import { getSDK, initSimnet } from "..";
+import { getProjectContracts, getSDK, initSimnet } from "..";
 
 const api_url = "https://api.testnet.hiro.so";
 const counterAddress = "STJCAB2T9TR2EJM7YS4DM2CGBBVTF7BV237Y8KNV.counter";
@@ -186,5 +186,20 @@ describe("repl settings", { retry: 2 }, async () => {
     );
     expect(remoteContractSource).toBeDefined();
     expect(remoteContractSource).toContain("define-data-var");
+  });
+});
+
+describe("project contracts", { retry: 2 }, () => {
+  it("lists only the contracts of the project, with the mainnet wallets on simnet", async () => {
+    const contracts = await getProjectContracts("tests/fixtures/ManifestWithMXS.toml");
+
+    expect(contracts.map((c) => [c.name, c.kind])).toStrictEqual([
+      ["counter", "project"],
+      ["multiplier-trait", "project"],
+    ]);
+    expect(contracts[0].contractId).toStrictEqual({
+      simnet: "SP1PQHQKV0RJXZFY1DGX8MNSNYVE3VGZJSRCBGD7R.counter",
+      devnet: "ST1PQHQKV0RJXZFY1DGX8MNSNYVE3VGZJSRTPGZGM.counter",
+    });
   });
 });

@@ -16,7 +16,7 @@ use clarity::types::StacksEpochId;
 use clarity::util::hash::bytes_to_hex;
 use clarity::util::secp256k1::Secp256k1PublicKey;
 use clarity::vm::representations::CONTRACT_MAX_NAME_LENGTH;
-use clarity::vm::types::PrincipalData;
+use clarity::vm::types::{PrincipalData, StandardPrincipalData};
 use clarity_repl::utils::Environment;
 use serde::{Deserialize, Serialize};
 use toml::value::Value;
@@ -421,7 +421,84 @@ fn parse_error_without_source(error: &toml::de::Error, content: &[u8], location:
     )
 }
 
+/// The encrypted mnemonic of an account, if it has one. The strongest key
+/// present wins.
+fn encrypted_mnemonic(
+    account_settings: &toml::value::Table,
+) -> Option<(&str, MnemonicEncryptionStrength)> {
+    MnemonicEncryptionStrength::strongest_first()
+        .find_map(|strength| {
+            let cipher = account_settings.get(strength.manifest_key())?.as_str()?;
+            Some((cipher, strength))
+        })
+        .filter(|(cipher, _)| !cipher.is_empty())
+}
+
+/// The accounts of a settings file, whatever else the file holds.
+#[derive(Deserialize)]
+struct AccountsFile {
+    #[serde(default)]
+    accounts: toml::value::Table,
+}
+
+impl AccountsFile {
+    fn addresses(&self, network: &StacksNetwork) -> BTreeMap<String, StandardPrincipalData> {
+        let networks = network.get_networks();
+        self.accounts
+            .iter()
+            .filter_map(|(name, account_settings)| {
+                let account_settings = account_settings.as_table()?;
+                if encrypted_mnemonic(account_settings).is_some() {
+                    return None;
+                }
+                let mnemonic =
+                    mnemonic_from_phrase(account_settings.get("mnemonic")?.as_str()?).ok()?;
+                let derivation = account_settings
+                    .get("derivation")
+                    .and_then(Value::as_str)
+                    .unwrap_or(DEFAULT_DERIVATION_PATH);
+                // `compute_addresses` panics on a path it cannot derive.
+                get_bip32_keys_from_mnemonic(&mnemonic, derivation).ok()?;
+                let (stx_address, _, _) = compute_addresses(&mnemonic, derivation, &networks);
+                let address = PrincipalData::parse_standard_principal(&stx_address).ok()?;
+                Some((name.clone(), address))
+            })
+            .collect()
+    }
+}
+
 impl NetworkManifest {
+    /// The address of each account in the settings file of `network`.
+    ///
+    /// Unlike [`Self::from_project_root`], this never prompts for a password:
+    /// an account whose mnemonic is encrypted, missing or invalid is left out,
+    /// and a missing file has no accounts.
+    pub async fn account_addresses(
+        project_root: &Path,
+        network: &StacksNetwork,
+        file_accessor: Option<&dyn FileAccessor>,
+    ) -> Result<BTreeMap<String, StandardPrincipalData>, String> {
+        let location = paths::get_network_manifest_path(project_root, network);
+        let content = match file_accessor {
+            None => {
+                if !location.exists() {
+                    return Ok(BTreeMap::new());
+                }
+                paths::read_content(&location)?
+            }
+            Some(file_accessor) => {
+                let path = location.to_string_lossy().into_owned();
+                if !file_accessor.file_exists(path.clone()).await? {
+                    return Ok(BTreeMap::new());
+                }
+                file_accessor.read_file(path).await?.into_bytes()
+            }
+        };
+        let file: AccountsFile = toml::from_slice(&content)
+            .map_err(|e| parse_error_without_source(&e, &content, &location))?;
+        Ok(file.addresses(network))
+    }
+
     pub fn from_project_root(
         project_root: &Path,
         networks: &(BitcoinNetwork, StacksNetwork),
@@ -518,15 +595,7 @@ impl NetworkManifest {
                         _ => random_mnemonic()?,
                     };
 
-                    // The strongest key present wins
-                    let encrypted = MnemonicEncryptionStrength::strongest_first()
-                        .find_map(|strength| {
-                            let cipher = account_settings.get(strength.manifest_key())?.as_str()?;
-                            Some((cipher, strength))
-                        })
-                        .filter(|(cipher, _)| !cipher.is_empty());
-
-                    if let Some((cipher, strength)) = encrypted {
+                    if let Some((cipher, strength)) = encrypted_mnemonic(account_settings) {
                         let password = prompt_password(format!(
                             "Enter password to decrypt mnemonic for account {account_name}: "
                         ))
@@ -1093,6 +1162,7 @@ fn prompt_password(_prompt: String) -> std::io::Result<String> {
 #[cfg(test)]
 mod tests {
     use clarinet_defaults::DEFAULT_EPOCH;
+    use indoc::formatdoc;
 
     use super::{DevnetConfigFile, DEFAULT_EPOCH_4_1, DEFAULT_MINER_WALLET_NAME};
     use crate::{
@@ -1152,6 +1222,50 @@ mod tests {
         let encoded = toml::to_string(&file).unwrap();
         let decoded: DevnetConfigFile = toml::from_str(&encoded).unwrap();
         assert_eq!(decoded.epoch_4_1, Some(200));
+    }
+
+    #[test]
+    fn account_addresses_skip_accounts_that_need_a_password() {
+        const MNEMONIC: &str = clarinet_utils::DEFAULT_DEPLOYER_MNEMONIC;
+        // No `[network]` table: only the accounts are needed.
+        let settings = formatdoc! {r#"
+            [accounts.deployer]
+            mnemonic = "{MNEMONIC}"
+
+            [accounts.derived]
+            mnemonic = "{MNEMONIC}"
+            derivation = "m/44'/5757'/0'/0/1"
+
+            [accounts.encrypted]
+            mnemonic = "{MNEMONIC}"
+            encrypted_mnemonic = "0a1b2c"
+
+            [accounts.underivable]
+            mnemonic = "{MNEMONIC}"
+            derivation = "not-a-path"
+
+            [accounts.placeholder]
+            mnemonic = "<YOUR PRIVATE TESTNET MNEMONIC HERE>"
+
+            [accounts.empty]
+            balance = 10
+        "#};
+        let file: super::AccountsFile = toml::from_str(&settings).unwrap();
+
+        let testnet = file.addresses(&StacksNetwork::Testnet);
+        assert_eq!(
+            testnet.keys().collect::<Vec<_>>(),
+            ["deployer", "derived"],
+            "only accounts with a usable plain mnemonic have an address"
+        );
+        assert_eq!(
+            testnet["deployer"].to_string(),
+            "ST1PQHQKV0RJXZFY1DGX8MNSNYVE3VGZJSRTPGZGM"
+        );
+        assert_ne!(testnet["derived"], testnet["deployer"]);
+
+        let mainnet = file.addresses(&StacksNetwork::Mainnet);
+        assert!(mainnet["deployer"].is_mainnet());
     }
 
     #[test]

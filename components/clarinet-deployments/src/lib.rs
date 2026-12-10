@@ -4,6 +4,7 @@ pub mod contract_remaps;
 pub mod diagnostic_digest;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod onchain;
+pub mod project_contracts;
 pub mod requirements;
 pub mod source_remap;
 pub mod types;
@@ -17,6 +18,7 @@ use clarinet_defaults::DEFAULT_EPOCH;
 use clarinet_files::{paths, FileAccessor, NetworkManifest, ProjectManifest, StacksNetwork};
 use clarity::types::StacksEpochId;
 use clarity::util::hash::Sha256Sum;
+use clarity::vm::analysis::contract_interface_builder::ContractInterface;
 use clarity::vm::ast::ContractAST;
 use clarity::vm::diagnostic::Diagnostic;
 use clarity::vm::types::{PrincipalData, QualifiedContractIdentifier};
@@ -262,6 +264,21 @@ pub fn setup_session_with_deployment(
     }
 }
 
+/// The account that publishes the contracts with no deployer of their own.
+pub(crate) const DEFAULT_DEPLOYER: &str = "deployer";
+
+/// The interface of the contract that `result` published, if it published one.
+pub fn contract_interface_from_result(
+    result: &ExecutionResult,
+) -> Option<(QualifiedContractIdentifier, ContractInterface)> {
+    let EvaluationResult::Contract(contract) = &result.result else {
+        return None;
+    };
+    let analysis = &contract.contract.analysis;
+    let interface = analysis.contract_interface.clone()?;
+    Some((analysis.contract_identifier.clone(), interface))
+}
+
 pub fn session_settings_from_manifest(manifest: &ProjectManifest) -> SessionSettings {
     SessionSettings {
         repl_settings: manifest.repl_settings.clone(),
@@ -294,7 +311,7 @@ fn update_session_with_genesis_accounts(
                 wallet.address.clone().into(),
                 wallet.balance.try_into().unwrap(),
             );
-            if wallet.name == "deployer" {
+            if wallet.name == DEFAULT_DEPLOYER {
                 session.set_tx_sender(&wallet.address.to_string());
             }
         }
@@ -844,7 +861,7 @@ pub async fn generate_default_deployment_with_cache(
 
     let deployment_fee_rate = network_manifest.network.deployment_fee_rate;
 
-    let Some(default_deployer) = network_manifest.accounts.get("deployer") else {
+    let Some(default_deployer) = network_manifest.accounts.get(DEFAULT_DEPLOYER) else {
         return Err("unable to retrieve default deployer account".to_string());
     };
     let Ok(default_deployer_address) =
@@ -1512,26 +1529,12 @@ pub async fn generate_default_deployment_with_cache(
     // Warn about a needed contract that the plan does not publish, because it
     // does not exist on testnet.
     if matches!(network, StacksNetwork::Testnet) && project_dependencies_complete {
-        let listed_requirements = manifest.project.requirements.iter().flatten();
-        let mut pending: Vec<_> = listed_requirements
-            .filter_map(|requirement| {
-                QualifiedContractIdentifier::parse(&requirement.contract_id).ok()
-            })
-            .chain(contract_asts.keys().cloned())
-            .collect();
-        let mut needed = BTreeSet::new();
-        while let Some(contract_id) = pending.pop() {
-            if remaps.contains(&contract_id) || !needed.insert(contract_id.clone()) {
-                continue;
-            }
-            if let Some(contract_dependencies) = dependencies.get(&contract_id) {
-                pending.extend(
-                    contract_dependencies
-                        .iter()
-                        .map(|dependency| dependency.contract_id.clone()),
-                );
-            }
-        }
+        let needed = needed_on_testnet(
+            manifest,
+            contract_asts.keys().cloned(),
+            &dependencies,
+            &remaps,
+        );
         for epoch_transactions in transactions.values_mut() {
             epoch_transactions.retain(|tx| match tx {
                 TransactionSpecification::RequirementPublish(spec) => {
@@ -1756,6 +1759,56 @@ pub async fn generate_default_deployment_with_cache(
     };
 
     Ok((deployment, artifacts, found_env_simnet))
+}
+
+fn listed_requirements(
+    manifest: &ProjectManifest,
+) -> impl Iterator<Item = QualifiedContractIdentifier> + '_ {
+    manifest
+        .project
+        .requirements
+        .iter()
+        .flatten()
+        .filter_map(|requirement| QualifiedContractIdentifier::parse(&requirement.contract_id).ok())
+}
+
+/// What a testnet plan needs: the listed requirements, the project contracts
+/// and their dependencies, without following a remapped contract.
+fn needed_on_testnet(
+    manifest: &ProjectManifest,
+    project_contracts: impl Iterator<Item = QualifiedContractIdentifier>,
+    dependencies: &BTreeMap<QualifiedContractIdentifier, DependencySet>,
+    remaps: &types::ContractRemaps,
+) -> BTreeSet<QualifiedContractIdentifier> {
+    dependency_closure(
+        listed_requirements(manifest).chain(project_contracts),
+        dependencies,
+        |contract_id| remaps.contains(contract_id),
+    )
+}
+
+/// `roots` and all that they depend on. A contract that `skip` matches is left
+/// out, and so are the dependencies only it has.
+fn dependency_closure(
+    roots: impl IntoIterator<Item = QualifiedContractIdentifier>,
+    dependencies: &BTreeMap<QualifiedContractIdentifier, DependencySet>,
+    skip: impl Fn(&QualifiedContractIdentifier) -> bool,
+) -> BTreeSet<QualifiedContractIdentifier> {
+    let mut pending: Vec<_> = roots.into_iter().collect();
+    let mut closure = BTreeSet::new();
+    while let Some(contract_id) = pending.pop() {
+        if skip(&contract_id) || !closure.insert(contract_id.clone()) {
+            continue;
+        }
+        if let Some(contract_dependencies) = dependencies.get(&contract_id) {
+            pending.extend(
+                contract_dependencies
+                    .iter()
+                    .map(|dependency| dependency.contract_id.clone()),
+            );
+        }
+    }
+    closure
 }
 
 fn add_transaction_to_epoch(

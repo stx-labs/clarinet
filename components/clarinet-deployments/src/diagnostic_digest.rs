@@ -5,7 +5,7 @@ use clarity::vm::types::QualifiedContractIdentifier;
 use clarity_repl::analysis::LintDiagnostic;
 use clarity_repl::repl::diagnostic::output_diagnostic;
 
-use crate::types::DeploymentSpecification;
+use crate::types::{DeploymentGenerationArtifacts, DeploymentSpecification};
 
 pub struct DiagnosticsDigest {
     pub message: String,
@@ -72,6 +72,22 @@ impl DiagnosticsDigest {
             contracts_checked,
             message: outputs.join("\n"),
         }
+    }
+
+    /// Fails with the digest of `artifacts` when their diagnostics hold an
+    /// error.
+    pub fn check(
+        artifacts: &DeploymentGenerationArtifacts,
+        deployment: &DeploymentSpecification,
+    ) -> Result<(), String> {
+        if artifacts.success {
+            return Ok(());
+        }
+        let digest = Self::new(&artifacts.diags, &artifacts.lint_diags, deployment);
+        if digest.errors > 0 {
+            return Err(digest.message);
+        }
+        Ok(())
     }
 
     pub fn has_feedbacks(&self) -> bool {

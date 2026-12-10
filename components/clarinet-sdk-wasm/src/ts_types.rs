@@ -180,3 +180,34 @@ const CONTRACT_INTERFACE_STRING: &'static str = r#"export type IContractInterfac
   epoch: StacksEpochId;
   clarity_version: ClarityVersionString;
 };"#;
+
+// PROJECT CONTRACTS
+
+#[wasm_bindgen(typescript_custom_section)]
+const CONTRACT_KIND_STRING: &'static str = r#"/**
+ * - `project`: declared under `[contracts]` in the manifest.
+ * - `requirement`: listed under `requirements`, or a dependency of one.
+ * - `boot`: available on simnet without being declared.
+ */
+export type ContractKind = "project" | "requirement" | "boot";"#;
+
+#[wasm_bindgen(typescript_custom_section)]
+const PROJECT_CONTRACT_STRING: &'static str = r#"export type ProjectContract = {
+  name: string;
+  kind: ContractKind;
+  /**
+   * The contract id on each network. A network is left out when the contract
+   * is not known to be there, such as a project contract whose deployer can
+   * not be read from the settings file of that network.
+   */
+  contractId: {
+    simnet: string;
+    devnet?: string;
+    testnet?: string;
+    mainnet?: string;
+  };
+  /** The contract as published on chain, without its `#[env(simnet)]` code. */
+  interface: IContractInterface;
+  /** The contract as simnet runs it, when that is a different interface. */
+  simnetInterface?: IContractInterface;
+};"#;

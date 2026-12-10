@@ -4,12 +4,13 @@ use std::path::{Path, PathBuf};
 
 use clarinet_defaults::DEFAULT_EPOCH;
 use clarinet_deployments::diagnostic_digest::DiagnosticsDigest;
+use clarinet_deployments::project_contracts::list_project_contracts;
 use clarinet_deployments::types::{
     DeploymentGenerationArtifacts, DeploymentSpecification, DeploymentSpecificationFile,
 };
 use clarinet_deployments::{
-    generate_default_deployment, get_default_deployment_path, initiate_session_from_manifest,
-    update_session_with_deployment_plan,
+    contract_interface_from_result, generate_default_deployment, get_default_deployment_path,
+    initiate_session_from_manifest, update_session_with_deployment_plan,
 };
 use clarinet_files::{paths, FileAccessor, ProjectManifest, StacksNetwork, WASMFileSystemAccessor};
 use clarity::types::chainstate::{StacksAddress, Txid};
@@ -62,6 +63,8 @@ extern "C" {
     pub type IContractAST;
     #[wasm_bindgen(typescript_type = "Map<string, IContractInterface>")]
     pub type IContractInterfaces;
+    #[wasm_bindgen(typescript_type = "ProjectContract[]")]
+    pub type ProjectContracts;
 }
 
 impl EpochString {
@@ -502,27 +505,6 @@ pub struct SDK {
     api_base_url: Option<String>,
 }
 
-/// Extracts the contract identifier and interface from a successful execution result.
-/// Returns `None` if the result is not a contract deployment or has no interface.
-fn contract_interface_from_result(
-    result: &ExecutionResult,
-) -> Option<(QualifiedContractIdentifier, ContractInterface)> {
-    if let EvaluationResult::Contract(ref c) = result.result {
-        c.contract
-            .analysis
-            .contract_interface
-            .as_ref()
-            .map(|iface| {
-                (
-                    c.contract.analysis.contract_identifier.clone(),
-                    iface.clone(),
-                )
-            })
-    } else {
-        None
-    }
-}
-
 #[wasm_bindgen]
 impl SDK {
     #[wasm_bindgen(constructor)]
@@ -727,18 +709,24 @@ impl SDK {
         Ok(cache)
     }
 
+    async fn load_manifest(
+        &self,
+        cwd: &str,
+        manifest_path: &str,
+    ) -> Result<ProjectManifest, String> {
+        let manifest_location = paths::try_parse_path(manifest_path, Some(&PathBuf::from(cwd)))
+            .ok_or("Failed to parse manifest location")?;
+        ProjectManifest::from_file_accessor(&manifest_location, true, &*self.file_accessor).await
+    }
+
     async fn generate_deployment_plan_internal(
         &self,
         cwd: &str,
         manifest_path: &str,
     ) -> Result<DeploymentArtifacts, String> {
-        let cwd_path = PathBuf::from(cwd);
-        let manifest_location = paths::try_parse_path(manifest_path, Some(&cwd_path))
-            .ok_or("Failed to parse manifest location")?;
-        let manifest =
-            ProjectManifest::from_file_accessor(&manifest_location, true, &*self.file_accessor)
-                .await?;
-        let project_root = manifest_location
+        let manifest = self.load_manifest(cwd, manifest_path).await?;
+        let project_root = manifest
+            .location
             .parent()
             .ok_or("Failed to get parent of manifest location")?
             .to_path_buf();
@@ -755,13 +743,7 @@ impl SDK {
         )
         .await?;
 
-        if !artifacts.success {
-            let diags_digest =
-                DiagnosticsDigest::new(&artifacts.diags, &artifacts.lint_diags, &deployment);
-            if diags_digest.errors > 0 {
-                return Err(diags_digest.message);
-            }
-        }
+        DiagnosticsDigest::check(&artifacts, &deployment)?;
 
         if self
             .file_accessor
@@ -820,6 +802,28 @@ impl SDK {
         self.generate_deployment_plan_internal(cwd, manifest_path)
             .await?;
         Ok(())
+    }
+
+    /// Lists the contracts of a project with their kind, their interface and
+    /// their id on each network. Needs no session and leaves the current one
+    /// untouched. Requirements missing from the cache are fetched from
+    /// `api_base_url`, which defaults to the one of the current session, and
+    /// cached. Calling another method of this SDK before the listing resolves
+    /// throws.
+    #[wasm_bindgen(js_name=getProjectContracts)]
+    pub async fn get_project_contracts(
+        &self,
+        cwd: &str,
+        manifest_path: &str,
+        api_base_url: Option<String>,
+    ) -> Result<ProjectContracts, String> {
+        let manifest = self.load_manifest(cwd, manifest_path).await?;
+        let api_base_url = api_base_url.as_deref().or(self.api_base_url.as_deref());
+        let contracts =
+            list_project_contracts(&manifest, Some(&*self.file_accessor), api_base_url).await?;
+        encode_to_js(&contracts)
+            .map(JsCast::unchecked_into)
+            .map_err(|e| e.to_string())
     }
 
     async fn write_deployment_plan(
