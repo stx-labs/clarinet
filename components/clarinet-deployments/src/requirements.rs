@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use clarinet_defaults::{DEFAULT_CLARITY_VERSION, DEFAULT_EPOCH};
@@ -7,7 +8,7 @@ use clarity::types::{Address, StacksEpochId};
 use clarity::vm::types::QualifiedContractIdentifier;
 use clarity::vm::ClarityVersion;
 use clarity_repl::repl::clarity_version_from_u8;
-use clarity_repl::repl::remote_data::epoch_for_height;
+use clarity_repl::repl::remote_data::EpochSchedule;
 use reqwest;
 use serde::{Deserialize, Serialize};
 
@@ -26,11 +27,27 @@ impl Default for ContractMetadata {
     }
 }
 
+/// The epoch schedules fetched so far, by API base URL, so that the
+/// requirements of one deployment plan share them.
+#[derive(Default)]
+pub struct EpochSchedules(HashMap<String, EpochSchedule>);
+
+impl EpochSchedules {
+    async fn get(&mut self, api_base_url: &str) -> Result<&EpochSchedule, String> {
+        if !self.0.contains_key(api_base_url) {
+            let schedule = fetch_epoch_schedule(api_base_url).await?;
+            self.0.insert(api_base_url.to_string(), schedule);
+        }
+        Ok(&self.0[api_base_url])
+    }
+}
+
 pub async fn retrieve_contract(
     contract_id: &QualifiedContractIdentifier,
     cache_location: &Path,
     file_accessor: &Option<&dyn FileAccessor>,
     api_base_url: Option<&str>,
+    epoch_schedules: &mut EpochSchedules,
 ) -> Result<(String, StacksEpochId, ClarityVersion, PathBuf), String> {
     let contract_deployer = contract_id.issuer.to_address();
     let contract_name = contract_id.name.to_string();
@@ -75,7 +92,12 @@ pub async fn retrieve_contract(
     let api_base_url = api_base_url.unwrap_or_else(|| default_api_base_url(is_mainnet));
     let contract = fetch_contract(api_base_url, &contract_deployer, &contract_name).await?;
 
-    let epoch = epoch_for_height(is_mainnet, contract.block.height);
+    let burn_height = contract.bitcoin_block.height;
+    let epoch = epoch_schedules
+        .get(api_base_url)
+        .await?
+        .epoch_at(burn_height)
+        .ok_or_else(|| format!("No Stacks epoch at Bitcoin height {burn_height}"))?;
     let clarity_version = match contract.clarity_version {
         Some(v) => {
             clarity_version_from_u8(v).ok_or_else(|| format!("Unsupported clarity_version: {v}"))?
@@ -128,12 +150,12 @@ pub async fn retrieve_contract(
 #[derive(Deserialize, Debug)]
 struct Contract {
     source_code: String,
-    block: ContractBlock,
+    bitcoin_block: BitcoinBlock,
     clarity_version: Option<u8>,
 }
 
 #[derive(Deserialize, Debug)]
-struct ContractBlock {
+struct BitcoinBlock {
     height: u32,
 }
 
@@ -163,6 +185,17 @@ async fn fetch_contract(
                 reqwest::StatusCode::NOT_FOUND
             )
         })
+}
+
+async fn fetch_epoch_schedule(api_base_url: &str) -> Result<EpochSchedule, String> {
+    let url = format!("{api_base_url}/v2/pox");
+    reqwest::get(&url)
+        .await
+        .and_then(reqwest::Response::error_for_status)
+        .map_err(|e| format!("Unable to retrieve epochs {url}: {e}"))?
+        .json()
+        .await
+        .map_err(|e| format!("Unable to parse epochs {url}: {e}"))
 }
 
 /// A client for optional checks: a slow node must not hold up a plan.
@@ -230,6 +263,32 @@ mod tests {
     const TEST_CONTRACT_NAME: &str = "test-contract";
     const TEST_SOURCE: &str = "(define-public (hello) (ok u1))";
 
+    /// A contract published in epoch 3.0, per `mock_epochs`.
+    fn contract_body() -> String {
+        serde_json::json!({
+            "source_code": TEST_SOURCE,
+            "bitcoin_block": { "height": 868_000 },
+            "clarity_version": 3
+        })
+        .to_string()
+    }
+
+    async fn mock_epochs(server: &mut mockito::ServerGuard) -> mockito::Mock {
+        let epochs = serde_json::json!({ "epochs": [
+            { "epoch_id": "Epoch25", "start_height": 840_360 },
+            { "epoch_id": "Epoch30", "start_height": 867_867 },
+            { "epoch_id": "Epoch31", "start_height": 875_000 },
+        ]});
+        server
+            .mock("GET", "/v2/pox")
+            .with_status(200)
+            .with_header("content-type", "application/json")
+            .with_body(epochs.to_string())
+            .expect(1)
+            .create_async()
+            .await
+    }
+
     fn contract_path() -> String {
         format!(
             "/extended/v3/smart-contracts/{TEST_DEPLOYER}.{TEST_CONTRACT_NAME}?include=source_code"
@@ -244,14 +303,7 @@ mod tests {
             .mock("GET", contract_path().as_str())
             .with_status(200)
             .with_header("content-type", "application/json")
-            .with_body(
-                serde_json::json!({
-                    "source_code": TEST_SOURCE,
-                    "block": { "height": 175232 },
-                    "clarity_version": 3
-                })
-                .to_string(),
-            )
+            .with_body(contract_body())
             .create_async()
             .await;
 
@@ -260,7 +312,7 @@ mod tests {
             .unwrap();
 
         assert_eq!(contract.source_code, TEST_SOURCE);
-        assert_eq!(contract.block.height, 175232);
+        assert_eq!(contract.bitcoin_block.height, 868_000);
         assert_eq!(contract.clarity_version, Some(3));
         mock.assert_async().await;
     }
@@ -281,6 +333,96 @@ mod tests {
         mock.assert_async().await;
     }
 
+    /// The error from retrieving the test contract when `/v2/pox` answers
+    /// with `status` and `body`.
+    async fn retrieve_error_with_pox(status: usize, body: &str) -> String {
+        let mut server = Server::new_async().await;
+        server
+            .mock("GET", contract_path().as_str())
+            .with_status(200)
+            .with_header("content-type", "application/json")
+            .with_body(contract_body())
+            .create_async()
+            .await;
+        server
+            .mock("GET", "/v2/pox")
+            .with_status(status)
+            .with_body(body)
+            .create_async()
+            .await;
+        let cache_dir = tempfile::tempdir().unwrap();
+        let contract_id =
+            QualifiedContractIdentifier::parse(&format!("{TEST_DEPLOYER}.{TEST_CONTRACT_NAME}"))
+                .unwrap();
+
+        retrieve_contract(
+            &contract_id,
+            cache_dir.path(),
+            &None,
+            Some(&server.url()),
+            &mut EpochSchedules::default(),
+        )
+        .await
+        .unwrap_err()
+    }
+
+    #[tokio::test]
+    async fn an_unusable_epoch_schedule_fails_the_requirement() {
+        let unavailable = retrieve_error_with_pox(404, "").await;
+        assert!(
+            unavailable.contains("Unable to retrieve epochs"),
+            "{unavailable}"
+        );
+
+        let malformed = retrieve_error_with_pox(200, "{}").await;
+        assert!(malformed.contains("Unable to parse epochs"), "{malformed}");
+
+        // `contract_body` is published before this epoch starts.
+        let only_later_epoch = r#"{"epochs": [{"epoch_id": "Epoch31", "start_height": 875000}]}"#;
+        let no_epoch = retrieve_error_with_pox(200, only_later_epoch).await;
+        assert!(
+            no_epoch.contains("No Stacks epoch at Bitcoin height 868000"),
+            "{no_epoch}"
+        );
+    }
+
+    #[tokio::test]
+    async fn requirements_of_one_plan_share_the_epoch_schedule() {
+        let mut server = Server::new_async().await;
+        let names = ["first", "second"];
+        for name in names {
+            let path =
+                format!("/extended/v3/smart-contracts/{TEST_DEPLOYER}.{name}?include=source_code");
+            server
+                .mock("GET", path.as_str())
+                .with_status(200)
+                .with_header("content-type", "application/json")
+                .with_body(contract_body())
+                .create_async()
+                .await;
+        }
+        let epochs_mock = mock_epochs(&mut server).await;
+        let cache_dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(cache_dir.path().join("requirements")).unwrap();
+
+        let mut epoch_schedules = EpochSchedules::default();
+        for name in names {
+            let contract_id =
+                QualifiedContractIdentifier::parse(&format!("{TEST_DEPLOYER}.{name}")).unwrap();
+            retrieve_contract(
+                &contract_id,
+                cache_dir.path(),
+                &None,
+                Some(&server.url()),
+                &mut epoch_schedules,
+            )
+            .await
+            .unwrap();
+        }
+
+        epochs_mock.assert_async().await;
+    }
+
     #[tokio::test]
     async fn test_retrieve_contract_fetches_and_caches() {
         let mut server = Server::new_async().await;
@@ -289,17 +431,11 @@ mod tests {
             .mock("GET", contract_path().as_str())
             .with_status(200)
             .with_header("content-type", "application/json")
-            .with_body(
-                serde_json::json!({
-                    "source_code": TEST_SOURCE,
-                    "block": { "height": 175232 },
-                    "clarity_version": 3
-                })
-                .to_string(),
-            )
+            .with_body(contract_body())
             .expect(1)
             .create_async()
             .await;
+        let epochs_mock = mock_epochs(&mut server).await;
 
         let cache_dir = tempfile::tempdir().unwrap();
         std::fs::create_dir_all(cache_dir.path().join("requirements")).unwrap();
@@ -307,17 +443,27 @@ mod tests {
         let contract_id =
             QualifiedContractIdentifier::parse(&format!("{TEST_DEPLOYER}.{TEST_CONTRACT_NAME}"))
                 .unwrap();
+        let api_url = server.url();
+        let retrieve = || async {
+            let mut epoch_schedules = EpochSchedules::default();
+            retrieve_contract(
+                &contract_id,
+                cache_dir.path(),
+                &None,
+                Some(&api_url),
+                &mut epoch_schedules,
+            )
+            .await
+            .unwrap()
+        };
 
         // First call: fetches from mock server and caches
-        let (source, _epoch, clarity_version, location) =
-            retrieve_contract(&contract_id, cache_dir.path(), &None, Some(&server.url()))
-                .await
-                .unwrap();
+        let (source, epoch, clarity_version, location) = retrieve().await;
 
         assert_eq!(source, TEST_SOURCE);
+        assert_eq!(epoch, StacksEpochId::Epoch30);
         assert_eq!(clarity_version, ClarityVersion::Clarity3);
         assert!(location.to_string_lossy().contains(TEST_CONTRACT_NAME));
-        mock.assert_async().await;
 
         // Verify cache files were written
         let cached_source = std::fs::read_to_string(
@@ -329,13 +475,13 @@ mod tests {
         .unwrap();
         assert_eq!(cached_source, TEST_SOURCE);
 
-        // Second call: should use cache (mock expects exactly 1 call)
-        let (source2, _, clarity_version2, _) =
-            retrieve_contract(&contract_id, cache_dir.path(), &None, Some(&server.url()))
-                .await
-                .unwrap();
+        // Second call: should use cache (mocks expect exactly 1 call)
+        let (source2, epoch2, clarity_version2, _) = retrieve().await;
 
         assert_eq!(source2, TEST_SOURCE);
+        assert_eq!(epoch2, StacksEpochId::Epoch30);
         assert_eq!(clarity_version2, ClarityVersion::Clarity3);
+        mock.assert_async().await;
+        epochs_mock.assert_async().await;
     }
 }

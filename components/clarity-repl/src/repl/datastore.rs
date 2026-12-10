@@ -34,7 +34,7 @@ struct ContractContextResponse {
 
 use super::interpreter::BLOCK_LIMIT_MAINNET;
 use super::remote_data::fs::{get_file_from_cache, write_file_to_cache};
-use super::remote_data::{epoch_for_height, Block, HttpClient, Sortition};
+use super::remote_data::{Block, HttpClient, Sortition};
 use super::settings::RemoteNetworkInfo;
 use crate::repl::remote_data::context;
 
@@ -930,13 +930,11 @@ impl Datastore {
             cache.get(&block.burn_block_hash).unwrap().clone()
         };
 
-        let is_mainnet = clarity_datastore
-            .remote_network_info
-            .as_ref()
-            .unwrap()
-            .is_mainnet;
-
         let burn_chain_height = block.burn_block_height;
+        let current_epoch = client
+            .fetch_epoch_schedule()
+            .epoch_at(burn_chain_height)
+            .expect("no Stacks epoch at the initial Bitcoin height");
         let id = block.index_block_hash.clone();
         let burn_block_header_hash = block.burn_block_hash.clone();
         let block_header_hash = block.hash;
@@ -989,7 +987,7 @@ impl Datastore {
             consensus_hash_lookup,
             tenure_height_at_stacks_height,
             stacks_height_at_tenure_height,
-            current_epoch: epoch_for_height(is_mainnet, *stacks_chain_height),
+            current_epoch,
             current_epoch_start_height: *stacks_chain_height,
             constants,
             remote_network_info: clarity_datastore.remote_network_info.clone(),
@@ -1620,6 +1618,12 @@ mod tests {
             .with_status(200)
             .with_header("content-type", "application/json")
             .with_body(sortitions_body)
+            .create();
+        let _ = server
+            .mock("GET", "/v2/pox")
+            .with_status(200)
+            .with_header("content-type", "application/json")
+            .with_body(r#"{"epochs": [{"epoch_id": "Epoch25", "start_height": 6}]}"#)
             .create();
         let client = HttpClient::new(ApiUrl(server.url()));
         let constants = StacksConstants::default();
