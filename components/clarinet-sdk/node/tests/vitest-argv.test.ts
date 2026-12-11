@@ -89,4 +89,11 @@ describe("getClarinetVitestsArgv", () => {
       parse("--", "--include-boot-contracts", "--boot-contracts-path", "./boot"),
     ).toStrictEqual({ ...defaults, includeBootContracts: true, bootContractsPath: "./boot" });
   });
+
+  it("only sets the on-disk deployment plan option when passed", () => {
+    expect(parse("--", "--use-on-disk-deployment-plan")).toStrictEqual({
+      ...defaults,
+      useOnDiskDeploymentPlan: true,
+    });
+  });
 });
