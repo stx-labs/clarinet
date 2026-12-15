@@ -41,6 +41,7 @@ export function getClarinetVitestsArgv() {
 
   const includeBootContracts = readBoolean(values, ["include-boot-contracts"]);
   const bootContractsPath = readString(values, ["boot-contracts-path"]);
+  const useOnDiskDeploymentPlan = readBoolean(values, ["use-on-disk-deployment-plan"]);
 
   return {
     manifestPath: readString(values, ["manifest-path", "manifest"]) ?? "./Clarinet.toml",
@@ -52,6 +53,7 @@ export function getClarinetVitestsArgv() {
     // only set when passed, so they don't override a value set in the vitest config
     ...(includeBootContracts !== undefined && { includeBootContracts }),
     ...(bootContractsPath !== undefined && { bootContractsPath }),
+    ...(useOnDiskDeploymentPlan !== undefined && { useOnDiskDeploymentPlan }),
   };
 }
 

@@ -24,6 +24,11 @@ const customDeploymentPlanPath = path.join(
   "tests/fixtures/deployments/custom.simnet-plan.yaml",
 );
 
+const onDiskDeploymentPlanPath = path.join(
+  process.cwd(),
+  "tests/fixtures/deployments/on-disk.simnet-plan.yaml",
+);
+
 function deleteExistingDeploymentPlan() {
   if (fs.existsSync(deploymentPlanPath)) {
     fs.unlinkSync(deploymentPlanPath);
@@ -130,5 +135,44 @@ describe("initSimnet deployment plans test", async () => {
       "tests/fixtures/contracts/counter.clar",
     );
     fs.writeFileSync("tests/fixtures/Clarinet.toml", manifestContent);
+  });
+});
+
+describe("initSimnet with useOnDiskDeploymentPlan", () => {
+  const options = { trackCosts: false, trackCoverage: false, useOnDiskDeploymentPlan: true };
+
+  it("runs the plan as it is and leaves the file untouched", async () => {
+    fs.copyFileSync(onDiskDeploymentPlanPath, deploymentPlanPath);
+    const plan = fs.readFileSync(deploymentPlanPath, "utf-8");
+
+    const simnet = await initSimnet("tests/fixtures/LightManifest.toml", true, options);
+
+    // the genesis wallets of the plan, not the ones of settings/Devnet.toml
+    const extra = "SP2DP6AHTRJD4JGPYYRDGWCACN4D3EV6SHWA94XCQ";
+    expect(simnet.getAccounts().get("extra")).toBe(extra);
+    expect(simnet.getAssetsMap().get("STX")?.get(extra)).toBe(1000000n);
+    expect(simnet.getAccounts().has("wallet_2")).toBe(false);
+    // the batches and epochs of the plan
+    expect(simnet.getDataVar("counter", "count")).toStrictEqual(Cl.uint(2));
+    expect(simnet.currentEpoch).toBe("3.0");
+
+    expect(fs.readFileSync(deploymentPlanPath, "utf-8")).toBe(plan);
+  });
+
+  it("fails without a plan on disk", async () => {
+    await expect(
+      initSimnet("tests/fixtures/LightManifest.toml", true, options),
+    ).rejects.toMatch("deployments/default.simnet-plan.yaml not found");
+    expect(fs.existsSync(deploymentPlanPath)).toBe(false);
+  });
+
+  it("fails when the plan does not publish a contract of the manifest", async () => {
+    fs.copyFileSync(onDiskDeploymentPlanPath, deploymentPlanPath);
+    const plan = fs.readFileSync(deploymentPlanPath, "utf-8");
+
+    await expect(initSimnet("tests/fixtures/Clarinet.toml", true, options)).rejects.toMatch(
+      "does not publish the contract `block-height-tests` of the manifest",
+    );
+    expect(fs.readFileSync(deploymentPlanPath, "utf-8")).toBe(plan);
   });
 });

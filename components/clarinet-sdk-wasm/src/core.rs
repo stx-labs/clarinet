@@ -7,10 +7,12 @@ use clarinet_deployments::diagnostic_digest::DiagnosticsDigest;
 use clarinet_deployments::project_contracts::list_project_contracts;
 use clarinet_deployments::types::{
     DeploymentGenerationArtifacts, DeploymentSpecification, DeploymentSpecificationFile,
+    TransactionSpecificationFile,
 };
 use clarinet_deployments::{
-    contract_interface_from_result, generate_default_deployment, get_default_deployment_path,
-    initiate_session_from_manifest, update_session_with_deployment_plan,
+    backfill_boot_remap, contract_interface_from_result, generate_default_deployment,
+    get_default_deployment_path, initiate_session_from_manifest,
+    update_session_with_deployment_plan,
 };
 use clarinet_files::{paths, FileAccessor, ProjectManifest, StacksNetwork, WASMFileSystemAccessor};
 use clarity::types::chainstate::{StacksAddress, Txid};
@@ -475,16 +477,27 @@ pub struct SDKOptions {
     pub track_coverage: bool,
     #[wasm_bindgen(js_name = trackPerformance)]
     pub track_performance: bool,
+    /// Run `deployments/default.simnet-plan.yaml` as it is, like
+    /// `clarinet console --use-on-disk-deployment-plan`, instead of computing
+    /// the plan and rewriting the file.
+    #[wasm_bindgen(js_name = useOnDiskDeploymentPlan)]
+    pub use_on_disk_deployment_plan: bool,
 }
 
 #[wasm_bindgen]
 impl SDKOptions {
     #[wasm_bindgen(constructor)]
-    pub fn new(track_costs: bool, track_coverage: bool, track_performance: Option<bool>) -> Self {
+    pub fn new(
+        track_costs: bool,
+        track_coverage: bool,
+        track_performance: Option<bool>,
+        use_on_disk_deployment_plan: Option<bool>,
+    ) -> Self {
         Self {
             track_costs,
             track_coverage,
             track_performance: track_performance.unwrap_or(false),
+            use_on_disk_deployment_plan: use_on_disk_deployment_plan.unwrap_or(false),
         }
     }
 }
@@ -516,6 +529,9 @@ impl SDK {
         let track_coverage = options.as_ref().is_some_and(|o| o.track_coverage);
         let track_costs = options.as_ref().is_some_and(|o| o.track_costs);
         let track_performance = options.as_ref().is_some_and(|o| o.track_performance);
+        let use_on_disk_deployment_plan = options
+            .as_ref()
+            .is_some_and(|o| o.use_on_disk_deployment_plan);
 
         Self {
             deployer: String::new(),
@@ -529,6 +545,7 @@ impl SDK {
                 track_coverage,
                 track_costs,
                 track_performance,
+                use_on_disk_deployment_plan,
             },
             current_test_name: String::new(),
             costs_reports: vec![],
@@ -616,13 +633,19 @@ impl SDK {
         cwd: &str,
         manifest_path: &str,
     ) -> Result<ProjectCache, String> {
-        let DeploymentArtifacts {
-            deployment,
-            manifest,
-            artifacts,
-        } = self
-            .generate_deployment_plan_internal(cwd, manifest_path)
-            .await?;
+        let (manifest, mut deployment, asts) = if self.options.use_on_disk_deployment_plan {
+            let (manifest, deployment) = self.load_deployment_plan(cwd, manifest_path).await?;
+            (manifest, deployment, None)
+        } else {
+            let DeploymentArtifacts {
+                deployment,
+                manifest,
+                artifacts,
+            } = self
+                .generate_deployment_plan_internal(cwd, manifest_path)
+                .await?;
+            (manifest, deployment, Some(artifacts.asts))
+        };
 
         let mut session = initiate_session_from_manifest(&manifest);
         session
@@ -634,8 +657,12 @@ impl SDK {
             session.enable_coverage_hook();
         }
         session.enable_logger_hook();
+        // As `setup_session_with_deployment` does for a plan read from disk.
+        if asts.is_none() && !session.interpreter.is_mainnet() {
+            backfill_boot_remap(&mut deployment);
+        }
         let executed_contracts =
-            update_session_with_deployment_plan(&mut session, &deployment, Some(&artifacts.asts));
+            update_session_with_deployment_plan(&mut session, &deployment, asts.as_ref());
 
         let mut accounts = HashMap::new();
         if let Some(ref spec) = deployment.genesis {
@@ -791,6 +818,81 @@ impl SDK {
             deployment,
             manifest,
         })
+    }
+
+    /// Reads the simnet plan on disk without computing or writing anything,
+    /// like the CLI's `--use-on-disk-deployment-plan`.
+    async fn load_deployment_plan(
+        &self,
+        cwd: &str,
+        manifest_path: &str,
+    ) -> Result<(ProjectManifest, DeploymentSpecification), String> {
+        let manifest = self.load_manifest(cwd, manifest_path).await?;
+        let project_root: &Path = &manifest.root_dir;
+        let plan_path = get_default_deployment_path(&StacksNetwork::Simnet);
+        let plan_location = project_root.join(plan_path).to_string_lossy().into_owned();
+        if !self
+            .file_accessor
+            .file_exists(plan_location.clone())
+            .await?
+        {
+            return Err(format!(
+                "{plan_path} not found: generate it with `clarinet deployments generate --simnet`"
+            ));
+        }
+        let spec_file = DeploymentSpecificationFile::from_file_content(
+            self.file_accessor.read_file(plan_location).await?,
+        )
+        .map_err(|e| format!("{plan_path}: {e}"))?;
+
+        // The plan parser would read the sources with `std::fs`, which Wasm lacks.
+        let mut sources = HashMap::new();
+        for tx in spec_file
+            .plan
+            .iter()
+            .flat_map(|plan| plan.batches.iter())
+            .flat_map(|batch| batch.transactions.iter())
+        {
+            if let TransactionSpecificationFile::EmulatedContractPublish(spec) = tx {
+                let location = paths::try_parse_path(&spec.path, Some(project_root))
+                    .ok_or_else(|| format!("{plan_path}: unable to parse path '{}'", spec.path))?
+                    .to_string_lossy()
+                    .into_owned();
+                let source = self
+                    .file_accessor
+                    .read_file(location.clone())
+                    .await
+                    .map_err(|e| format!("{plan_path}: unable to read {location}\n{e}"))?;
+                sources.insert(location, source);
+            }
+        }
+        let deployment = DeploymentSpecification::from_specifications(
+            &spec_file,
+            &StacksNetwork::Simnet,
+            project_root,
+            Some(&sources),
+        )
+        .map_err(|e| format!("{plan_path}: {e}"))?;
+
+        // Stale plan: a contract of the manifest that the plan does not publish.
+        let published: Vec<_> = deployment
+            .contracts
+            .values()
+            .map(|(_, location)| location)
+            .collect();
+        if let Some(contract) = manifest
+            .contracts_settings
+            .iter()
+            .filter(|(location, _)| !published.contains(location))
+            .map(|(_, contract)| &contract.name)
+            .min()
+        {
+            return Err(format!(
+                "{plan_path} does not publish the contract `{contract}` of the manifest: update the plan, for example with `clarinet deployments generate --simnet`"
+            ));
+        }
+
+        Ok((manifest, deployment))
     }
 
     #[wasm_bindgen(js_name=generateDeploymentPlan)]

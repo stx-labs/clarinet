@@ -164,9 +164,12 @@ pub fn setup_session_with_deployment(
     // marking a contract here would make publish time rewrite a source whose
     // AST was built before the rewrite. `run_with_terms` executes the AST, so
     // that would leave the two disagreeing.
-    let backfill_legacy_boot_remap = environment == Environment::Simnet
+    if environment == Environment::Simnet
         && contracts_asts.is_none()
-        && !session.interpreter.is_mainnet();
+        && !session.interpreter.is_mainnet()
+    {
+        backfill_boot_remap(deployment);
+    }
 
     // Mark contracts that should skip analysis:
     // - All contracts when analysis is globally disabled
@@ -175,18 +178,6 @@ pub fn setup_session_with_deployment(
     for batch in deployment.plan.batches.iter_mut() {
         for tx in batch.transactions.iter_mut() {
             if let TransactionSpecification::EmulatedContractPublish(ref mut spec) = tx {
-                // Without this, a plan loaded from disk silently deploys
-                // mainnet boot principals and the PoX lock goes missing again.
-                // A source that references no mainnet boot contract is
-                // skipped — marking it would claim a rewrite that
-                // `source_for_emulated_publish` would not perform.
-                if backfill_legacy_boot_remap
-                    && spec.remap_principals.is_empty()
-                    && remap_mainnet_boot_principals(&spec.source).is_some()
-                {
-                    spec.remap_principals = boot_remap_principals();
-                }
-
                 // The marker means "simnet executes this", so the on-chain
                 // pass has to drop it: a saved `default.simnet-plan.yaml`
                 // already carries it, and `clarinet check` loads that same
@@ -261,6 +252,28 @@ pub fn setup_session_with_deployment(
         session,
         analysis: contracts_analysis,
         ast_cache_entries: None,
+    }
+}
+
+/// Marks the publishes of a plan read from disk that are due the boot rewrite
+/// but predate the marker. Without this, such a plan silently deploys mainnet
+/// boot principals and the PoX lock goes missing again. A source that
+/// references no mainnet boot contract is skipped — marking it would claim a
+/// rewrite that `source_for_emulated_publish` would not perform.
+pub fn backfill_boot_remap(deployment: &mut DeploymentSpecification) {
+    let publishes = deployment
+        .plan
+        .batches
+        .iter_mut()
+        .flat_map(|batch| batch.transactions.iter_mut());
+    for tx in publishes {
+        if let TransactionSpecification::EmulatedContractPublish(spec) = tx {
+            if spec.remap_principals.is_empty()
+                && remap_mainnet_boot_principals(&spec.source).is_some()
+            {
+                spec.remap_principals = boot_remap_principals();
+            }
+        }
     }
 }
 

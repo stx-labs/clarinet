@@ -1,0 +1,50 @@
+---
+id: 0
+name: "Plan for LightManifest.toml, run as it is with `useOnDiskDeploymentPlan`"
+network: simnet
+genesis:
+  wallets:
+    - name: deployer
+      address: ST1PQHQKV0RJXZFY1DGX8MNSNYVE3VGZJSRTPGZGM
+      balance: "100000000000000"
+    - name: wallet_1
+      address: ST1SJ3DTE5DN7X54YDH5D64R3BCB6A2AG2ZQ8YPD5
+      balance: "100000000000000"
+    - name: extra
+      address: SP2DP6AHTRJD4JGPYYRDGWCACN4D3EV6SHWA94XCQ
+      balance: "1000000"
+  contracts:
+    - costs
+    - pox
+    - pox-2
+    - pox-3
+    - pox-4
+    - lockup
+    - costs-2
+    - costs-3
+    - cost-voting
+    - bns
+plan:
+  batches:
+    - id: 0
+      transactions:
+        - transaction-type: emulated-contract-publish
+          contract-name: multiplier-trait
+          emulated-sender: ST1PQHQKV0RJXZFY1DGX8MNSNYVE3VGZJSRTPGZGM
+          path: contracts/multiplier-trait.clar
+          clarity-version: 2
+      epoch: "2.4"
+    - id: 1
+      transactions:
+        - transaction-type: emulated-contract-publish
+          contract-name: counter
+          emulated-sender: ST1PQHQKV0RJXZFY1DGX8MNSNYVE3VGZJSRTPGZGM
+          path: contracts/counter.clar
+          clarity-version: 2
+        - transaction-type: emulated-contract-call
+          contract-id: ST1PQHQKV0RJXZFY1DGX8MNSNYVE3VGZJSRTPGZGM.counter
+          emulated-sender: ST1PQHQKV0RJXZFY1DGX8MNSNYVE3VGZJSRTPGZGM
+          method: add
+          parameters:
+            - u2
+      epoch: "3.0"

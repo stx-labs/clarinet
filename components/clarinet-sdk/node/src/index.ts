@@ -35,6 +35,8 @@ type Options = {
   trackCosts: boolean;
   trackCoverage: boolean;
   trackPerformance?: boolean;
+  /** Run `deployments/default.simnet-plan.yaml` as it is, without computing or rewriting it. */
+  useOnDiskDeploymentPlan?: boolean;
 };
 
 export async function getSDK(options?: Options): Promise<Simnet> {
@@ -43,6 +45,7 @@ export async function getSDK(options?: Options): Promise<Simnet> {
     !!options?.trackCosts,
     !!options?.trackCoverage,
     !!options?.trackPerformance,
+    !!options?.useOnDiskDeploymentPlan,
   );
 
   const simnet = new Proxy(
@@ -88,6 +91,7 @@ function memoizedInit() {
       trackPerformance?: boolean;
       performanceCostField?: string;
       apiUrl?: string;
+      useOnDiskDeploymentPlan?: boolean;
     },
   ) => {
     const debugPort = process.env["CLARINET_DEBUG_PORT"]
