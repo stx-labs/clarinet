@@ -7,9 +7,7 @@
     "types": [],
     "strict": true,
     "noEmit": true,
-    // Declaration merging with vitest's own types is only checked inside
-    // .d.ts files, which skipLibCheck would skip.
     "skipLibCheck": false
   },
-  "include": ["./**/*.ts", "../src/vitest.d.ts"]
+  "include": ["./**/*.ts", "../src/vitest.d.ts", "../src/clarityValuesMatchers.ts"]
 }
