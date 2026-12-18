@@ -321,7 +321,7 @@ fn format_event_data(event: &StacksTransactionEvent) -> String {
         StacksTransactionEvent::STXEvent(stxevent_type) => match stxevent_type {
             STXEventType::STXTransferEvent(data) => {
                 format!(
-                    "stx transfer event: {} STX from {} to {}",
+                    "stx transfer event: {} µSTX from {} to {}",
                     data.amount,
                     shorten_principal(&data.sender),
                     shorten_principal(&data.recipient)
@@ -329,21 +329,21 @@ fn format_event_data(event: &StacksTransactionEvent) -> String {
             }
             STXEventType::STXMintEvent(data) => {
                 format!(
-                    "stx mint event: {} STX to {}",
+                    "stx mint event: {} µSTX to {}",
                     data.amount,
                     shorten_principal(&data.recipient)
                 )
             }
             STXEventType::STXBurnEvent(data) => {
                 format!(
-                    "stx burn event: {} STX from {}",
+                    "stx burn event: {} µSTX from {}",
                     data.amount,
                     shorten_principal(&data.sender)
                 )
             }
             STXEventType::STXLockEvent(data) => {
                 format!(
-                    "stx lock event: {} STX for {} until {}",
+                    "stx lock event: {} µSTX for {} until {}",
                     data.locked_amount,
                     shorten_principal(&data.locked_address),
                     data.unlock_height
@@ -404,4 +404,62 @@ fn shorten_principal(principal: &PrincipalData) -> String {
 fn shorten_standard(principal: &StandardPrincipalData) -> String {
     let str = principal.to_string();
     format!("{}...{}", &str[..4], &str[str.len() - 4..])
+}
+
+#[cfg(test)]
+mod tests {
+    use clarity::vm::events::{
+        STXBurnEventData, STXEventType, STXLockEventData, STXMintEventData, STXTransferEventData,
+    };
+    use clarity_types::types::BuffData;
+
+    use super::*;
+
+    const SENDER: &str = "ST1SJ3DTE5DN7X54YDH5D64R3BCB6A2AG2ZQ8YPD5";
+    const RECIPIENT: &str = "ST1PQHQKV0RJXZFY1DGX8MNSNYVE3VGZJSRTPGZGM";
+
+    fn principal(address: &str) -> PrincipalData {
+        PrincipalData::parse(address).unwrap()
+    }
+
+    fn stx_event(event: STXEventType) -> String {
+        format_event_data(&StacksTransactionEvent::STXEvent(event))
+    }
+
+    #[test]
+    fn stx_events_are_labelled_in_micro_stx() {
+        let transfer = stx_event(STXEventType::STXTransferEvent(STXTransferEventData {
+            sender: principal(SENDER),
+            recipient: principal(RECIPIENT),
+            amount: 10,
+            memo: BuffData::empty(),
+        }));
+        assert_eq!(
+            transfer,
+            "stx transfer event: 10 µSTX from ST1S...YPD5 to ST1P...GZGM"
+        );
+
+        let mint = stx_event(STXEventType::STXMintEvent(STXMintEventData {
+            recipient: principal(RECIPIENT),
+            amount: 10,
+        }));
+        assert_eq!(mint, "stx mint event: 10 µSTX to ST1P...GZGM");
+
+        let burn = stx_event(STXEventType::STXBurnEvent(STXBurnEventData {
+            sender: principal(SENDER),
+            amount: 10,
+        }));
+        assert_eq!(burn, "stx burn event: 10 µSTX from ST1S...YPD5");
+
+        let lock = stx_event(STXEventType::STXLockEvent(STXLockEventData {
+            locked_amount: 10,
+            unlock_height: 42,
+            locked_address: principal(SENDER),
+            contract_identifier: QualifiedContractIdentifier::parse(
+                "ST000000000000000000002AMW42H.pox-5",
+            )
+            .unwrap(),
+        }));
+        assert_eq!(lock, "stx lock event: 10 µSTX for ST1S...YPD5 until 42");
+    }
 }
