@@ -958,7 +958,7 @@ pub async fn publish_stacking_orders(
                             match handle.join() {
                                 Ok(Ok(_)) => {
                                     let _ = devnet_event_tx_moved.send(DevnetEvent::success(
-                                        format!("Stacking order for {stx_amount} STX submitted"),
+                                        format!("Stacking order for {stx_amount} µSTX submitted"),
                                     ));
                                 }
                                 Ok(Err(e)) => {
@@ -986,7 +986,7 @@ pub async fn publish_stacking_orders(
                         match result {
                             Ok(_) => {
                                 let _ = devnet_event_tx.send(DevnetEvent::success(format!(
-                                    "Stacking order for {stx_amount} STX submitted"
+                                    "Stacking order for {stx_amount} µSTX submitted"
                                 )));
                             }
                             Err(e) => {
