@@ -42,7 +42,7 @@
     "build": "pnpm run clean && pnpm run compile && node ./scripts/prepare-esm-package.js",
     "pretest": "tsc -b ./tsconfig.json && pnpm run test:types",
     "test": "vitest run",
-    "test:types": "tsc -p ./type-tests/tsconfig.json",
+    "test:types": "tsc -p ./type-tests/tsconfig.json && tsc -p ./vitest-helpers/type-tests/tsconfig.json",
     "test:no-mxs": "vitest run --exclude=tests/remote-data.test.ts",
     "bench": "node benches/simnet.bench.mjs",
     "prepublishOnly": "node ../../../scripts/require-pnpm.mjs && pnpm run build"
