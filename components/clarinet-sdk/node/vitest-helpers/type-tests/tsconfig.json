@@ -4,10 +4,10 @@
     "module": "esnext",
     "moduleResolution": "Bundler",
     "lib": ["ESNext", "DOM"],
-    "types": [],
+    "types": ["node"],
     "strict": true,
     "noEmit": true,
     "skipLibCheck": false
   },
-  "include": ["./**/*.ts", "../src/vitest.d.ts", "../src/clarityValuesMatchers.ts"]
+  "include": ["./**/*.ts", "../src", "../tests"]
 }

@@ -1,10 +1,10 @@
 import type { ExpectStatic } from "vitest";
 import type { ClarityType, ClarityValue } from "@stacks/transactions";
 
-// `Assertion` and `AsymmetricMatchersContaining` both extend `Matchers`. The
-// type parameter names must match vitest's (TS2428). Members sit in the body,
-// not an `extends` clause, so same-named matchers from other libraries merge
-// as overloads (TS2320).
+// `Assertion` and `AsymmetricMatchersContaining` both extend `Matchers`, whose
+// type parameter names must match vitest's (TS2428). Members sit in the body:
+// in an `extends` clause they can clash with another library's same-named
+// matchers (TS2320).
 declare module "vitest" {
   interface Matchers<R, T> {
     toHaveClarityType(expectedType: ClarityType): R;

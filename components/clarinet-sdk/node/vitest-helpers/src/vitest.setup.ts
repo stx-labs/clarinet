@@ -21,7 +21,7 @@ beforeEach(async (ctx) => {
   const { coverage, initBeforeEach, manifestPath } = global.options.clarinet;
 
   if (initBeforeEach) {
-    await simnet.initSession(process.cwd(), manifestPath);
+    await simnet.initSession(process.cwd(), manifestPath, null);
   }
 
   if (coverage) {
@@ -53,7 +53,7 @@ beforeAll(async () => {
   const { initBeforeEach, manifestPath } = global.options.clarinet;
 
   if (!initBeforeEach) {
-    await simnet.initSession(process.cwd(), manifestPath);
+    await simnet.initSession(process.cwd(), manifestPath, null);
   }
 });
 
