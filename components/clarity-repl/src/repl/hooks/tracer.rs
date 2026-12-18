@@ -455,10 +455,7 @@ mod tests {
             locked_amount: 10,
             unlock_height: 42,
             locked_address: principal(SENDER),
-            contract_identifier: QualifiedContractIdentifier::parse(
-                "ST000000000000000000002AMW42H.pox-5",
-            )
-            .unwrap(),
+            contract_identifier: QualifiedContractIdentifier::transient(),
         }));
         assert_eq!(lock, "stx lock event: 10 µSTX for ST1S...YPD5 until 42");
     }
