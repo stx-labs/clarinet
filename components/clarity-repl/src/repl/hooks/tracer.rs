@@ -321,7 +321,7 @@ fn format_event_data(event: &StacksTransactionEvent) -> String {
         StacksTransactionEvent::STXEvent(stxevent_type) => match stxevent_type {
             STXEventType::STXTransferEvent(data) => {
                 format!(
-                    "stx transfer event: {} STX from {} to {}",
+                    "stx transfer event: {} µSTX from {} to {}",
                     data.amount,
                     shorten_principal(&data.sender),
                     shorten_principal(&data.recipient)
@@ -329,21 +329,21 @@ fn format_event_data(event: &StacksTransactionEvent) -> String {
             }
             STXEventType::STXMintEvent(data) => {
                 format!(
-                    "stx mint event: {} STX to {}",
+                    "stx mint event: {} µSTX to {}",
                     data.amount,
                     shorten_principal(&data.recipient)
                 )
             }
             STXEventType::STXBurnEvent(data) => {
                 format!(
-                    "stx burn event: {} STX from {}",
+                    "stx burn event: {} µSTX from {}",
                     data.amount,
                     shorten_principal(&data.sender)
                 )
             }
             STXEventType::STXLockEvent(data) => {
                 format!(
-                    "stx lock event: {} STX for {} until {}",
+                    "stx lock event: {} µSTX for {} until {}",
                     data.locked_amount,
                     shorten_principal(&data.locked_address),
                     data.unlock_height
