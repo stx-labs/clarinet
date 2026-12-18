@@ -1,4 +1,4 @@
-import { expect, ExpectStatic, assert } from "vitest";
+import { expect, ExpectStatic, MatcherState, assert } from "vitest";
 import {
   Cl,
   ClarityValue,
@@ -21,8 +21,6 @@ import {
   BooleanCV,
   cvToString,
 } from "@stacks/transactions";
-
-import { MatcherState } from "@vitest/expect";
 
 // https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/BigInt#use_within_json
 // @ts-ignore
@@ -322,7 +320,8 @@ expect.extend({
       return errorToAssertionResult.call(this, e);
     }
 
-    const expected = expectedRaw instanceof Uint8Array ? Cl.buffer(expectedRaw) : Cl.bufferFromHex(expectedRaw);
+    const expected =
+      expectedRaw instanceof Uint8Array ? Cl.buffer(expectedRaw) : Cl.bufferFromHex(expectedRaw);
     return {
       pass: this.equals(actual, expected, undefined, true),
       // note: throw a simple message and rely on `actual` and `expected` to display the diff
