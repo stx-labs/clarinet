@@ -5,6 +5,7 @@ pub mod diagnostic_digest;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod onchain;
 pub mod project_contracts;
+mod requirement_fetch;
 pub mod requirements;
 pub mod source_remap;
 pub mod types;
@@ -1016,6 +1017,7 @@ pub async fn generate_default_deployment_with_cache(
     if let Some(ref requirements) = manifest.project.requirements {
         let mut emulated_contracts_publish = HashMap::new();
         let mut requirements_publish = HashMap::new();
+        let mut fetcher = requirement_fetch::RequirementFetcher::from_env()?;
 
         // Load all the requirements
         // Some requirements are explicitly listed, some are discovered as we compute the ASTs.
@@ -1071,6 +1073,7 @@ pub async fn generate_default_deployment_with_cache(
                             &file_accessor,
                             api_base_url,
                             &mut epoch_schedules,
+                            &mut fetcher,
                         )
                         .await?;
 

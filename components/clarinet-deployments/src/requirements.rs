@@ -9,8 +9,12 @@ use clarity::vm::types::QualifiedContractIdentifier;
 use clarity::vm::ClarityVersion;
 use clarity_repl::repl::clarity_version_from_u8;
 use clarity_repl::repl::remote_data::EpochSchedule;
-use reqwest;
+use reqwest::Url;
 use serde::{Deserialize, Serialize};
+
+use crate::requirement_fetch::{
+    attempt, contract_url, is_hiro_host, ApiKey, Contract, Failure, RequirementFetcher,
+};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ContractMetadata {
@@ -42,12 +46,13 @@ impl EpochSchedules {
     }
 }
 
-pub async fn retrieve_contract(
+pub(crate) async fn retrieve_contract(
     contract_id: &QualifiedContractIdentifier,
     cache_location: &Path,
     file_accessor: &Option<&dyn FileAccessor>,
     api_base_url: Option<&str>,
     epoch_schedules: &mut EpochSchedules,
+    fetcher: &mut RequirementFetcher,
 ) -> Result<(String, StacksEpochId, ClarityVersion, PathBuf), String> {
     let contract_deployer = contract_id.issuer.to_address();
     let contract_name = contract_id.name.to_string();
@@ -90,7 +95,10 @@ pub async fn retrieve_contract(
         .is_mainnet();
 
     let api_base_url = api_base_url.unwrap_or_else(|| default_api_base_url(is_mainnet));
-    let contract = fetch_contract(api_base_url, &contract_deployer, &contract_name).await?;
+    let contract = fetcher
+        .fetch(api_base_url, &contract_deployer, &contract_name)
+        .await
+        .map_err(|e| e.to_string())?;
 
     let burn_height = contract.bitcoin_block.height;
     let epoch = epoch_schedules
@@ -99,9 +107,9 @@ pub async fn retrieve_contract(
         .epoch_at(burn_height)
         .ok_or_else(|| format!("No Stacks epoch at Bitcoin height {burn_height}"))?;
     let clarity_version = match contract.clarity_version {
-        Some(v) => {
-            clarity_version_from_u8(v).ok_or_else(|| format!("Unsupported clarity_version: {v}"))?
-        }
+        Some(v) => clarity_version_from_u8(v).ok_or_else(|| {
+            format!("contract {contract_id} uses Clarity version {v}, which this version of Clarinet does not support. Upgrade Clarinet.")
+        })?,
         None => ClarityVersion::default_for_epoch(epoch),
     };
 
@@ -147,44 +155,12 @@ pub async fn retrieve_contract(
     ))
 }
 
-#[derive(Deserialize, Debug)]
-struct Contract {
-    source_code: String,
-    bitcoin_block: BitcoinBlock,
-    clarity_version: Option<u8>,
-}
-
-#[derive(Deserialize, Debug)]
-struct BitcoinBlock {
-    height: u32,
-}
-
-fn contract_url(api_base_url: &str, deployer: &str, name: &str) -> String {
-    format!("{api_base_url}/extended/v3/smart-contracts/{deployer}.{name}?include=source_code")
-}
-
 fn default_api_base_url(is_mainnet: bool) -> &'static str {
     if is_mainnet {
         "https://api.hiro.so"
     } else {
         "https://api.testnet.hiro.so"
     }
-}
-
-async fn fetch_contract(
-    api_base_url: &str,
-    deployer: &str,
-    name: &str,
-) -> Result<Contract, String> {
-    fetch_contract_if_published(&reqwest::Client::new(), api_base_url, deployer, name)
-        .await?
-        .ok_or_else(|| {
-            format!(
-                "Unable to retrieve contract {}: {}",
-                contract_url(api_base_url, deployer, name),
-                reqwest::StatusCode::NOT_FOUND
-            )
-        })
 }
 
 async fn fetch_epoch_schedule(api_base_url: &str) -> Result<EpochSchedule, String> {
@@ -207,50 +183,30 @@ pub(crate) fn verification_client() -> reqwest::Client {
 }
 
 /// Fetch the source of `contract_id` from the network its address belongs
-/// to, or `None` if no such contract is published there.
+/// to, or `None` if no such contract is published there. One attempt, for
+/// optional checks.
 pub(crate) async fn fetch_published_source(
     client: &reqwest::Client,
+    api_key: Option<&ApiKey>,
     contract_id: &QualifiedContractIdentifier,
     api_base_url: Option<&str>,
 ) -> Result<Option<String>, String> {
     let api_base_url =
         api_base_url.unwrap_or_else(|| default_api_base_url(contract_id.issuer.is_mainnet()));
-    let contract = fetch_contract_if_published(
-        client,
+    let url = contract_url(
         api_base_url,
         &contract_id.issuer.to_address(),
         contract_id.name.as_str(),
-    )
-    .await?;
-    Ok(contract.map(|contract| contract.source_code))
-}
-
-async fn fetch_contract_if_published(
-    client: &reqwest::Client,
-    api_base_url: &str,
-    deployer: &str,
-    name: &str,
-) -> Result<Option<Contract>, String> {
-    let url = contract_url(api_base_url, deployer, name);
-    let response = client
-        .get(&url)
-        .send()
-        .await
-        .map_err(|e| format!("Unable to retrieve contract {url}: {e}"))?;
-
-    let status = response.status();
-    if status == reqwest::StatusCode::NOT_FOUND {
-        return Ok(None);
+    );
+    let parsed = Url::parse(&url).map_err(|e| format!("invalid API URL {url}: {e}"))?;
+    let api_key = api_key.filter(|_| is_hiro_host(&parsed));
+    match attempt(client, &parsed, api_key).await {
+        Ok(body) => serde_json::from_str::<Contract>(&body)
+            .map(|contract| Some(contract.source_code))
+            .map_err(|e| format!("Unable to parse contract json data {url}: {e}")),
+        Err(Failure::NotFound) => Ok(None),
+        Err(failure) => Err(format!("Unable to retrieve contract {url}: {failure}")),
     }
-    if !status.is_success() {
-        return Err(format!("Unable to retrieve contract {url}: {status}"));
-    }
-
-    response
-        .json()
-        .await
-        .map(Some)
-        .map_err(|e| format!("Unable to parse contract json data {url}: {e}"))
 }
 
 #[cfg(test)]
@@ -258,6 +214,7 @@ mod tests {
     use mockito::Server;
 
     use super::*;
+    use crate::requirement_fetch::Sleeper;
 
     const TEST_DEPLOYER: &str = "SM3VDXK3WZZSA84XXFKAFAF15NNZX32CTSG82JFQ4";
     const TEST_CONTRACT_NAME: &str = "test-contract";
@@ -295,42 +252,8 @@ mod tests {
         )
     }
 
-    #[tokio::test]
-    async fn test_fetch_contract_from_mock_server() {
-        let mut server = Server::new_async().await;
-
-        let mock = server
-            .mock("GET", contract_path().as_str())
-            .with_status(200)
-            .with_header("content-type", "application/json")
-            .with_body(contract_body())
-            .create_async()
-            .await;
-
-        let contract = fetch_contract(&server.url(), TEST_DEPLOYER, TEST_CONTRACT_NAME)
-            .await
-            .unwrap();
-
-        assert_eq!(contract.source_code, TEST_SOURCE);
-        assert_eq!(contract.bitcoin_block.height, 868_000);
-        assert_eq!(contract.clarity_version, Some(3));
-        mock.assert_async().await;
-    }
-
-    #[tokio::test]
-    async fn test_fetch_contract_returns_error_on_404() {
-        let mut server = Server::new_async().await;
-
-        let mock = server
-            .mock("GET", contract_path().as_str())
-            .with_status(404)
-            .create_async()
-            .await;
-
-        let result = fetch_contract(&server.url(), TEST_DEPLOYER, TEST_CONTRACT_NAME).await;
-        assert!(result.is_err());
-        assert!(result.unwrap_err().contains("404"));
-        mock.assert_async().await;
+    fn fetcher() -> RequirementFetcher {
+        RequirementFetcher::new(None, Sleeper::Recorded(Default::default())).unwrap()
     }
 
     /// The error from retrieving the test contract when `/v2/pox` answers
@@ -361,6 +284,7 @@ mod tests {
             &None,
             Some(&server.url()),
             &mut EpochSchedules::default(),
+            &mut fetcher(),
         )
         .await
         .unwrap_err()
@@ -406,6 +330,7 @@ mod tests {
         std::fs::create_dir_all(cache_dir.path().join("requirements")).unwrap();
 
         let mut epoch_schedules = EpochSchedules::default();
+        let mut fetcher = fetcher();
         for name in names {
             let contract_id =
                 QualifiedContractIdentifier::parse(&format!("{TEST_DEPLOYER}.{name}")).unwrap();
@@ -415,6 +340,7 @@ mod tests {
                 &None,
                 Some(&server.url()),
                 &mut epoch_schedules,
+                &mut fetcher,
             )
             .await
             .unwrap();
@@ -452,6 +378,7 @@ mod tests {
                 &None,
                 Some(&api_url),
                 &mut epoch_schedules,
+                &mut fetcher(),
             )
             .await
             .unwrap()
