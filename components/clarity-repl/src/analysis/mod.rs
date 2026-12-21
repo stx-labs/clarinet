@@ -84,6 +84,7 @@ impl From<&LintName> for AnalysisPassFn {
             LintName::Noop => lints::NoopChecker::run_pass,
             LintName::Panic => lints::PanicChecker::run_pass,
             LintName::RenamedBuiltin => lints::RenamedBuiltin::run_pass,
+            LintName::Secp256r1Verify => lints::Secp256r1Verify::run_pass,
             LintName::UnnecessaryAsMaxLen => lints::UnnecessaryAsMaxLen::run_pass,
             LintName::UnnecessaryPublic => lints::UnnecessaryPublic::run_pass,
             LintName::UnnecessaryTuple => lints::UnnecessaryTuple::run_pass,
