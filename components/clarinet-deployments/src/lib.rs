@@ -1018,6 +1018,8 @@ pub async fn generate_default_deployment_with_cache(
         let mut emulated_contracts_publish = HashMap::new();
         let mut requirements_publish = HashMap::new();
         let mut fetcher = requirement_fetch::RequirementFetcher::from_env()?;
+        let mut required_by: HashMap<QualifiedContractIdentifier, QualifiedContractIdentifier> =
+            HashMap::new();
 
         // Load all the requirements
         // Some requirements are explicitly listed, some are discovered as we compute the ASTs.
@@ -1075,7 +1077,11 @@ pub async fn generate_default_deployment_with_cache(
                             &mut epoch_schedules,
                             &mut fetcher,
                         )
-                        .await?;
+                        .await
+                        .map_err(|e| match required_by.get(&contract_id) {
+                            Some(parent) => format!("{e}\nnote: {contract_id} is required by {parent}"),
+                            None => format!("{e}\nnote: {contract_id} is listed in the project requirements"),
+                        })?;
 
                     contract_epochs.insert(contract_id.clone(), epoch);
 
@@ -1162,6 +1168,9 @@ pub async fn generate_default_deployment_with_cache(
                         inferable_dependencies.into_iter().next()
                     {
                         for dependency in dependencies.iter() {
+                            required_by
+                                .entry(dependency.contract_id.clone())
+                                .or_insert_with(|| contract_id.clone());
                             queue.push_back(dependency.contract_id.clone());
                         }
                         requirements_deps.insert(contract_id.clone(), dependencies);
@@ -1174,8 +1183,16 @@ pub async fn generate_default_deployment_with_cache(
                     // and we will keep the source in memory to avoid useless disk access.
                     for dependencies in inferable_dependencies.values() {
                         for dependency in dependencies.iter() {
+                            required_by
+                                .entry(dependency.contract_id.clone())
+                                .or_insert_with(|| contract_id.clone());
                             queue.push_back(dependency.contract_id.clone());
                         }
+                    }
+                    for non_inferable_contract_id in non_inferable_dependencies.iter() {
+                        required_by
+                            .entry(non_inferable_contract_id.clone())
+                            .or_insert_with(|| contract_id.clone());
                     }
                     requirements_data.insert(contract_id.clone(), (clarity_version, Arc::new(ast)));
                     queue.push_front(contract_id);
