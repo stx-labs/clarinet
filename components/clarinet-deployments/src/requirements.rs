@@ -14,7 +14,8 @@ use reqwest::Url;
 use serde::{Deserialize, Serialize};
 
 use crate::requirement_fetch::{
-    attempt, contract_url, is_hiro_host, ApiKey, Contract, Failure, RequirementFetcher, Resource,
+    attempt, client_builder, contract_url, is_hiro_host, ApiKey, Contract, Failure,
+    RequirementFetcher, Resource,
 };
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -186,7 +187,7 @@ async fn fetch_epoch_schedule(
 
 /// A client for optional checks: a slow node must not hold up a plan.
 pub(crate) fn verification_client() -> reqwest::Client {
-    let builder = reqwest::Client::builder();
+    let builder = client_builder();
     #[cfg(not(target_arch = "wasm32"))]
     let builder = builder.timeout(std::time::Duration::from_secs(5));
     builder.build().unwrap_or_default()

@@ -96,6 +96,29 @@ pub(crate) fn is_hiro_host(url: &Url) -> bool {
             .is_some_and(|host| host.ends_with(".hiro.so"))
 }
 
+/// reqwest's default.
+#[cfg(not(target_arch = "wasm32"))]
+const MAX_REDIRECTS: usize = 10;
+
+/// Redirects stay on one origin or among Hiro hosts, because reqwest keeps
+/// `x-api-key` across hosts. Wasm `fetch` follows redirects on its own.
+pub(crate) fn client_builder() -> reqwest::ClientBuilder {
+    let builder = reqwest::Client::builder();
+    #[cfg(not(target_arch = "wasm32"))]
+    let builder = builder.redirect(reqwest::redirect::Policy::custom(|attempt| {
+        let next = attempt.url();
+        let stays = attempt.previous().last().is_some_and(|from| {
+            from.origin() == next.origin() || (is_hiro_host(from) && is_hiro_host(next))
+        });
+        if stays && attempt.previous().len() < MAX_REDIRECTS {
+            attempt.follow()
+        } else {
+            attempt.stop()
+        }
+    }));
+    builder
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Failure {
     NotFound,
@@ -391,7 +414,7 @@ impl RequirementFetcher {
     }
 
     pub(crate) fn new(api_key: Option<ApiKey>, sleeper: Sleeper) -> Result<Self, String> {
-        let builder = reqwest::Client::builder();
+        let builder = client_builder();
         #[cfg(not(target_arch = "wasm32"))]
         let builder = builder.timeout(std::time::Duration::from_millis(REQUEST_TIMEOUT_MS));
         let client = builder
@@ -505,6 +528,26 @@ mod tests {
         let _ = fetcher.fetch(&server.url(), DEPLOYER, NAME).await;
         mock.assert_async().await;
         assert!(!format!("{fetcher:?}").contains("secret-key"));
+    }
+
+    #[tokio::test]
+    async fn redirect_to_another_host_is_not_followed() {
+        let mut elsewhere = Server::new_async().await;
+        let moved = elsewhere
+            .mock("GET", path().as_str())
+            .with_body(BODY)
+            .expect(0)
+            .create_async()
+            .await;
+        let mut server = Server::new_async().await;
+        server
+            .mock("GET", path().as_str())
+            .with_status(302)
+            .with_header("location", &format!("{}{}", elsewhere.url(), path()))
+            .create_async()
+            .await;
+        let _ = fetcher(None).fetch(&server.url(), DEPLOYER, NAME).await;
+        moved.assert_async().await;
     }
 
     #[test]
