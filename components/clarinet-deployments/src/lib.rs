@@ -41,6 +41,7 @@ use clarity_repl::repl::{
 };
 use clarity_repl::ueprint;
 use clarity_repl::utils::{remove_env_simnet, Environment};
+pub use requirement_fetch::FetchRetries;
 pub use types::CachedContractAST;
 use types::{
     ContractPublishSpecification, DeploymentGenerationArtifacts, EmulatedContractCallSpecification,
@@ -772,6 +773,7 @@ pub async fn generate_default_deployment(
         file_accessor,
         api_base_url,
         environment,
+        FetchRetries::Wait,
         None,
     )
     .await
@@ -784,6 +786,7 @@ pub async fn generate_default_deployment_with_cache(
     file_accessor: Option<&dyn FileAccessor>,
     api_base_url: Option<&str>,
     environment: Environment,
+    retries: FetchRetries,
     // Taken by `&mut` so hit entries can be *removed* and reused directly in
     // the returned `ast_cache_entries`, avoiding a per-hit `ContractAST.clone()`.
     // Leftover entries (misses, hash mismatches, stale contracts) are dropped
@@ -1017,7 +1020,7 @@ pub async fn generate_default_deployment_with_cache(
     if let Some(ref requirements) = manifest.project.requirements {
         let mut emulated_contracts_publish = HashMap::new();
         let mut requirements_publish = HashMap::new();
-        let mut fetcher = requirement_fetch::RequirementFetcher::from_env()?;
+        let mut fetcher = requirement_fetch::RequirementFetcher::from_env(retries)?;
         let mut required_by: HashMap<QualifiedContractIdentifier, QualifiedContractIdentifier> =
             HashMap::new();
 

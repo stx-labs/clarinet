@@ -18,7 +18,9 @@ use std::collections::HashMap;
 use std::hint::black_box;
 use std::path::PathBuf;
 
-use clarinet_deployments::{generate_default_deployment_with_cache, CachedContractAST};
+use clarinet_deployments::{
+    generate_default_deployment_with_cache, CachedContractAST, FetchRetries,
+};
 use clarinet_files::{FileAccessor, FileAccessorResult, ProjectManifest, StacksNetwork};
 use clarinet_utils::DEFAULT_DEPLOYER_MNEMONIC;
 use clarity_repl::utils::Environment;
@@ -270,6 +272,7 @@ fn run(
             Some(accessor),
             None,
             Environment::OnChain,
+            FetchRetries::FailFast,
             cache.as_mut(),
         )
         .await

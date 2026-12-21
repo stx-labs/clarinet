@@ -15,7 +15,7 @@ const API_KEY_HEADER: &str = "x-api-key";
 pub(crate) const MAX_ATTEMPTS: u32 = 5;
 /// Hiro rate limit windows are one minute.
 pub(crate) const MAX_DELAY_MS: u64 = 60_000;
-/// Total wait per plan generation.
+/// Sleep between attempts per plan generation, request time excluded.
 pub(crate) const RETRY_BUDGET_MS: u64 = 300_000;
 const RATE_LIMIT_BASE_DELAY_MS: u64 = 5_000;
 const SERVER_ERROR_BASE_DELAY_MS: u64 = 1_000;
@@ -361,13 +361,17 @@ impl fmt::Display for FetchError {
                 key_sent,
                 resource,
                 url,
-            } => (failure, attempts, *key_sent, resource, url),
+            } => (failure, *attempts, *key_sent, resource, url),
             FetchError::InvalidResponse { url, cause } => {
                 return write!(f, "unexpected response from {url}: {cause}")
             }
             FetchError::InvalidUrl { url, cause } => {
                 return write!(f, "invalid API URL {url}: {cause}")
             }
+        };
+        let attempts = match attempts {
+            1 => "1 attempt".to_string(),
+            n => format!("{n} attempts"),
         };
         match failure {
             Failure::NotFound if matches!(resource, Resource::Contract(_)) => write!(
@@ -376,11 +380,11 @@ impl fmt::Display for FetchError {
             ),
             Failure::RateLimited { .. } if key_sent => write!(
                 f,
-                "rate limited while fetching {resource} ({attempts} attempts), with the API key from {API_KEY_ENV}. {RESUME_HINT}"
+                "rate limited while fetching {resource} ({attempts}), with the API key from {API_KEY_ENV}. {RESUME_HINT}"
             ),
             Failure::RateLimited { .. } => write!(
                 f,
-                "rate limited while fetching {resource} ({attempts} attempts). Set {API_KEY_ENV} to a free Hiro API key (https://platform.hiro.so) to raise the limit. {RESUME_HINT}"
+                "rate limited while fetching {resource} ({attempts}). Set {API_KEY_ENV} to a free Hiro API key (https://platform.hiro.so) to raise the limit. {RESUME_HINT}"
             ),
             Failure::Refused {
                 status: StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN,
@@ -393,10 +397,19 @@ impl fmt::Display for FetchError {
             }
             Failure::Server { .. } | Failure::Unreachable { .. } => write!(
                 f,
-                "unable to retrieve {url} ({attempts} attempts): {failure}. {RESUME_HINT}"
+                "unable to retrieve {url} ({attempts}): {failure}. {RESUME_HINT}"
             ),
         }
     }
+}
+
+/// Whether a plan waits to retry failed requirement fetches.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FetchRetries {
+    /// Within the plan's retry budget.
+    Wait,
+    /// Never waits, so a language server build doesn't stall.
+    FailFast,
 }
 
 /// One per plan generation: it holds the retry budget.
@@ -409,8 +422,15 @@ pub struct RequirementFetcher {
 }
 
 impl RequirementFetcher {
-    pub fn from_env() -> Result<Self, String> {
-        Self::new(ApiKey::from_env(), Sleeper::Real)
+    pub fn from_env(retries: FetchRetries) -> Result<Self, String> {
+        let budget_left_ms = match retries {
+            FetchRetries::Wait => RETRY_BUDGET_MS,
+            FetchRetries::FailFast => 0,
+        };
+        Ok(Self {
+            budget_left_ms,
+            ..Self::new(ApiKey::from_env(), Sleeper::Real)?
+        })
     }
 
     pub(crate) fn new(api_key: Option<ApiKey>, sleeper: Sleeper) -> Result<Self, String> {

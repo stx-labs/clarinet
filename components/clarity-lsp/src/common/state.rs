@@ -6,6 +6,7 @@ use clarinet_defaults::DEFAULT_CLARITY_VERSION;
 pub use clarinet_deployments::CachedContractAST;
 use clarinet_deployments::{
     generate_default_deployment_with_cache, session_settings_from_manifest, BaseSessionCache,
+    FetchRetries,
 };
 use clarinet_files::{paths, FileAccessor, ProjectManifest, StacksNetwork};
 use clarity::types::StacksEpochId;
@@ -983,6 +984,7 @@ pub async fn build_state(
             file_accessor,
             None,
             environment,
+            FetchRetries::FailFast,
             cached_asts.as_mut(),
         )
         .await?;
