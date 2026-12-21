@@ -7,6 +7,7 @@ use clarinet_files::{ProjectManifest, StacksNetwork};
 use clarity::vm::types::QualifiedContractIdentifier;
 use clarity_repl::repl::boot::{SBTC_BOOT_CONTRACTS, SBTC_TESTNET_ADDRESS_PRINCIPAL};
 
+use crate::requirement_fetch::ApiKey;
 use crate::requirements::{fetch_published_source, verification_client};
 use crate::source_remap::{qualify_remapped_relative_references, remap_contract_ids};
 use crate::types::ContractRemaps;
@@ -98,9 +99,10 @@ pub async fn check_requirement_remaps(
     api_base_url: Option<&str>,
 ) -> Vec<String> {
     let client = verification_client();
+    let api_key = ApiKey::from_env();
     let mut warnings = vec![];
     for (contract_id, remap) in remaps {
-        match fetch_published_source(&client, remap, api_base_url).await {
+        match fetch_published_source(&client, api_key.as_ref(), remap, api_base_url).await {
             Ok(None) => warnings.push(format!(
                 "requirement {contract_id} is remapped to {remap}, which is not published"
             )),

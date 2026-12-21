@@ -5,6 +5,7 @@ pub mod diagnostic_digest;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod onchain;
 pub mod project_contracts;
+mod requirement_fetch;
 pub mod requirements;
 pub mod source_remap;
 pub mod types;
@@ -40,6 +41,7 @@ use clarity_repl::repl::{
 };
 use clarity_repl::ueprint;
 use clarity_repl::utils::{remove_env_simnet, Environment};
+pub use requirement_fetch::FetchRetries;
 pub use types::CachedContractAST;
 use types::{
     ContractPublishSpecification, DeploymentGenerationArtifacts, EmulatedContractCallSpecification,
@@ -771,6 +773,7 @@ pub async fn generate_default_deployment(
         file_accessor,
         api_base_url,
         environment,
+        FetchRetries::Wait,
         None,
     )
     .await
@@ -783,6 +786,7 @@ pub async fn generate_default_deployment_with_cache(
     file_accessor: Option<&dyn FileAccessor>,
     api_base_url: Option<&str>,
     environment: Environment,
+    retries: FetchRetries,
     // Taken by `&mut` so hit entries can be *removed* and reused directly in
     // the returned `ast_cache_entries`, avoiding a per-hit `ContractAST.clone()`.
     // Leftover entries (misses, hash mismatches, stale contracts) are dropped
@@ -1016,6 +1020,9 @@ pub async fn generate_default_deployment_with_cache(
     if let Some(ref requirements) = manifest.project.requirements {
         let mut emulated_contracts_publish = HashMap::new();
         let mut requirements_publish = HashMap::new();
+        let mut fetcher = requirement_fetch::RequirementFetcher::from_env(retries)?;
+        let mut required_by: HashMap<QualifiedContractIdentifier, QualifiedContractIdentifier> =
+            HashMap::new();
 
         // Load all the requirements
         // Some requirements are explicitly listed, some are discovered as we compute the ASTs.
@@ -1071,8 +1078,13 @@ pub async fn generate_default_deployment_with_cache(
                             &file_accessor,
                             api_base_url,
                             &mut epoch_schedules,
+                            &mut fetcher,
                         )
-                        .await?;
+                        .await
+                        .map_err(|e| match required_by.get(&contract_id) {
+                            Some(parent) => format!("{e}\nnote: {contract_id} is required by {parent}"),
+                            None => format!("{e}\nnote: {contract_id} is listed in the project requirements"),
+                        })?;
 
                     contract_epochs.insert(contract_id.clone(), epoch);
 
@@ -1159,6 +1171,9 @@ pub async fn generate_default_deployment_with_cache(
                         inferable_dependencies.into_iter().next()
                     {
                         for dependency in dependencies.iter() {
+                            required_by
+                                .entry(dependency.contract_id.clone())
+                                .or_insert_with(|| contract_id.clone());
                             queue.push_back(dependency.contract_id.clone());
                         }
                         requirements_deps.insert(contract_id.clone(), dependencies);
@@ -1171,8 +1186,16 @@ pub async fn generate_default_deployment_with_cache(
                     // and we will keep the source in memory to avoid useless disk access.
                     for dependencies in inferable_dependencies.values() {
                         for dependency in dependencies.iter() {
+                            required_by
+                                .entry(dependency.contract_id.clone())
+                                .or_insert_with(|| contract_id.clone());
                             queue.push_back(dependency.contract_id.clone());
                         }
+                    }
+                    for non_inferable_contract_id in non_inferable_dependencies.iter() {
+                        required_by
+                            .entry(non_inferable_contract_id.clone())
+                            .or_insert_with(|| contract_id.clone());
                     }
                     requirements_data.insert(contract_id.clone(), (clarity_version, Arc::new(ast)));
                     queue.push_front(contract_id);
