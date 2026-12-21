@@ -14,7 +14,7 @@ use reqwest::Url;
 use serde::{Deserialize, Serialize};
 
 use crate::requirement_fetch::{
-    attempt, contract_url, is_hiro_host, ApiKey, Contract, Failure, RequirementFetcher,
+    attempt, contract_url, is_hiro_host, ApiKey, Contract, Failure, RequirementFetcher, Resource,
 };
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -38,9 +38,13 @@ impl Default for ContractMetadata {
 pub struct EpochSchedules(HashMap<String, EpochSchedule>);
 
 impl EpochSchedules {
-    async fn get(&mut self, api_base_url: &str) -> Result<&EpochSchedule, String> {
+    async fn get(
+        &mut self,
+        api_base_url: &str,
+        fetcher: &mut RequirementFetcher,
+    ) -> Result<&EpochSchedule, String> {
         if !self.0.contains_key(api_base_url) {
-            let schedule = fetch_epoch_schedule(api_base_url).await?;
+            let schedule = fetch_epoch_schedule(api_base_url, fetcher).await?;
             self.0.insert(api_base_url.to_string(), schedule);
         }
         Ok(&self.0[api_base_url])
@@ -108,7 +112,7 @@ pub(crate) async fn retrieve_contract(
 
     let burn_height = contract.bitcoin_block.height;
     let epoch = epoch_schedules
-        .get(api_base_url)
+        .get(api_base_url, fetcher)
         .await?
         .epoch_at(burn_height)
         .ok_or_else(|| format!("No Stacks epoch at Bitcoin height {burn_height}"))?;
@@ -169,15 +173,15 @@ fn default_api_base_url(is_mainnet: bool) -> &'static str {
     }
 }
 
-async fn fetch_epoch_schedule(api_base_url: &str) -> Result<EpochSchedule, String> {
+async fn fetch_epoch_schedule(
+    api_base_url: &str,
+    fetcher: &mut RequirementFetcher,
+) -> Result<EpochSchedule, String> {
     let url = format!("{api_base_url}/v2/pox");
-    reqwest::get(&url)
+    fetcher
+        .fetch_json(url, Resource::EpochSchedule)
         .await
-        .and_then(reqwest::Response::error_for_status)
-        .map_err(|e| format!("Unable to retrieve epochs {url}: {e}"))?
-        .json()
-        .await
-        .map_err(|e| format!("Unable to parse epochs {url}: {e}"))
+        .map_err(|e| e.to_string())
 }
 
 /// A client for optional checks: a slow node must not hold up a plan.
@@ -299,13 +303,14 @@ mod tests {
     #[tokio::test]
     async fn an_unusable_epoch_schedule_fails_the_requirement() {
         let unavailable = retrieve_error_with_pox(404, "").await;
-        assert!(
-            unavailable.contains("Unable to retrieve epochs"),
-            "{unavailable}"
-        );
+        assert!(unavailable.contains("/v2/pox: 404"), "{unavailable}");
+        assert!(!unavailable.contains("not deployed"), "{unavailable}");
 
         let malformed = retrieve_error_with_pox(200, "{}").await;
-        assert!(malformed.contains("Unable to parse epochs"), "{malformed}");
+        assert!(
+            malformed.contains("unexpected response from"),
+            "{malformed}"
+        );
 
         // `contract_body` is published before this epoch starts.
         let only_later_epoch = r#"{"epochs": [{"epoch_id": "Epoch31", "start_height": 875000}]}"#;
@@ -314,6 +319,38 @@ mod tests {
             no_epoch.contains("No Stacks epoch at Bitcoin height 868000"),
             "{no_epoch}"
         );
+    }
+
+    #[tokio::test]
+    async fn epoch_schedule_fetch_is_retried() {
+        let mut server = Server::new_async().await;
+        server
+            .mock("GET", contract_path().as_str())
+            .with_body(contract_body())
+            .create_async()
+            .await;
+        let _failing = server
+            .mock("GET", "/v2/pox")
+            .with_status(503)
+            .expect(1)
+            .create_async()
+            .await;
+        let _epochs = mock_epochs(&mut server).await;
+        let cache_dir = tempfile::tempdir().unwrap();
+        let contract_id =
+            QualifiedContractIdentifier::parse(&format!("{TEST_DEPLOYER}.{TEST_CONTRACT_NAME}"))
+                .unwrap();
+
+        retrieve_contract(
+            &contract_id,
+            cache_dir.path(),
+            &None,
+            Some(&server.url()),
+            &mut EpochSchedules::default(),
+            &mut fetcher(),
+        )
+        .await
+        .unwrap();
     }
 
     #[tokio::test]

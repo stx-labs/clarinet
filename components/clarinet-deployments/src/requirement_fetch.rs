@@ -6,6 +6,7 @@ use std::future::Future;
 use clarity_repl::ueprint;
 use reqwest::header::{HeaderMap, HeaderValue, RETRY_AFTER};
 use reqwest::{StatusCode, Url};
+use serde::de::DeserializeOwned;
 use serde::Deserialize;
 
 pub const API_KEY_ENV: &str = "HIRO_API_KEY";
@@ -230,7 +231,7 @@ pub(crate) async fn with_retries<F, Fut>(
     mut attempt: F,
     budget_left_ms: &mut u64,
     sleeper: &Sleeper,
-    contract_id: &str,
+    resource: &Resource,
 ) -> Result<String, (Failure, u32)>
 where
     F: FnMut() -> Fut,
@@ -249,7 +250,7 @@ where
         };
         *budget_left_ms -= delay_ms;
         ueprint!(
-            "note: fetching {contract_id} failed ({failure}), retrying in {}s",
+            "note: fetching {resource} failed ({failure}), retrying in {}s",
             delay_ms.div_ceil(1000)
         );
         if let Err(cause) = sleeper.sleep(delay_ms).await {
@@ -291,13 +292,28 @@ fn describe(error: reqwest::Error) -> String {
 }
 
 #[derive(Debug)]
+pub(crate) enum Resource {
+    Contract(String),
+    EpochSchedule,
+}
+
+impl fmt::Display for Resource {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Resource::Contract(contract_id) => write!(f, "{contract_id}"),
+            Resource::EpochSchedule => write!(f, "the epoch schedule"),
+        }
+    }
+}
+
+#[derive(Debug)]
 pub(crate) enum FetchError {
     /// After any retries.
     Failed {
         failure: Failure,
         attempts: u32,
         key_sent: bool,
-        contract_id: String,
+        resource: Resource,
         url: String,
     },
     InvalidResponse {
@@ -315,14 +331,14 @@ const RESUME_HINT: &str =
 
 impl fmt::Display for FetchError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let (failure, attempts, key_sent, contract_id, url) = match self {
+        let (failure, attempts, key_sent, resource, url) = match self {
             FetchError::Failed {
                 failure,
                 attempts,
                 key_sent,
-                contract_id,
+                resource,
                 url,
-            } => (failure, attempts, *key_sent, contract_id, url),
+            } => (failure, attempts, *key_sent, resource, url),
             FetchError::InvalidResponse { url, cause } => {
                 return write!(f, "unexpected response from {url}: {cause}")
             }
@@ -331,17 +347,17 @@ impl fmt::Display for FetchError {
             }
         };
         match failure {
-            Failure::NotFound => write!(
+            Failure::NotFound if matches!(resource, Resource::Contract(_)) => write!(
                 f,
-                "contract {contract_id} is not deployed: {url} returned {failure}. Check its address and network, or replace it with a local contract."
+                "contract {resource} is not deployed: {url} returned {failure}. Check its address and network, or replace it with a local contract."
             ),
             Failure::RateLimited { .. } if key_sent => write!(
                 f,
-                "rate limited while fetching {contract_id} ({attempts} attempts), with the API key from {API_KEY_ENV}. {RESUME_HINT}"
+                "rate limited while fetching {resource} ({attempts} attempts), with the API key from {API_KEY_ENV}. {RESUME_HINT}"
             ),
             Failure::RateLimited { .. } => write!(
                 f,
-                "rate limited while fetching {contract_id} ({attempts} attempts). Set {API_KEY_ENV} to a free Hiro API key (https://platform.hiro.so) to raise the limit. {RESUME_HINT}"
+                "rate limited while fetching {resource} ({attempts} attempts). Set {API_KEY_ENV} to a free Hiro API key (https://platform.hiro.so) to raise the limit. {RESUME_HINT}"
             ),
             Failure::Refused {
                 status: StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN,
@@ -349,7 +365,9 @@ impl fmt::Display for FetchError {
                 f,
                 "unable to retrieve {url}: {failure}. Check the API key in {API_KEY_ENV}."
             ),
-            Failure::Refused { .. } => write!(f, "unable to retrieve {url}: {failure}"),
+            Failure::NotFound | Failure::Refused { .. } => {
+                write!(f, "unable to retrieve {url}: {failure}")
+            }
             Failure::Server { .. } | Failure::Unreachable { .. } => write!(
                 f,
                 "unable to retrieve {url} ({attempts} attempts): {failure}. {RESUME_HINT}"
@@ -394,25 +412,33 @@ impl RequirementFetcher {
         name: &str,
     ) -> Result<Contract, FetchError> {
         let url = contract_url(api_base_url, deployer, name);
+        let resource = Resource::Contract(format!("{deployer}.{name}"));
+        self.fetch_json(url, resource).await
+    }
+
+    pub(crate) async fn fetch_json<T: DeserializeOwned>(
+        &mut self,
+        url: String,
+        resource: Resource,
+    ) -> Result<T, FetchError> {
         let parsed = Url::parse(&url).map_err(|e| FetchError::InvalidUrl {
             url: url.clone(),
             cause: e.to_string(),
         })?;
         let api_key = self.api_key.as_ref().filter(|_| is_hiro_host(&parsed));
         let client = &self.client;
-        let contract_id = format!("{deployer}.{name}");
         let body = with_retries(
             || attempt(client, &parsed, api_key),
             &mut self.budget_left_ms,
             &self.sleeper,
-            &contract_id,
+            &resource,
         )
         .await;
         let body = body.map_err(|(failure, attempts)| FetchError::Failed {
             failure,
             attempts,
             key_sent: api_key.is_some(),
-            contract_id,
+            resource,
             url: url.clone(),
         })?;
         serde_json::from_str(&body).map_err(|e| FetchError::InvalidResponse {
@@ -700,7 +726,7 @@ mod tests {
                     },
                     &mut budget_left_ms,
                     &sleeper,
-                    "test",
+                    &Resource::EpochSchedule,
                 )
                 .await;
                 let delays_ms = recorded.borrow();
