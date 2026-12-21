@@ -9,6 +9,7 @@ use clarity::vm::types::QualifiedContractIdentifier;
 use clarity::vm::ClarityVersion;
 use clarity_repl::repl::clarity_version_from_u8;
 use clarity_repl::repl::remote_data::EpochSchedule;
+use clarity_repl::ueprint;
 use reqwest::Url;
 use serde::{Deserialize, Serialize};
 
@@ -79,15 +80,20 @@ pub(crate) async fn retrieve_contract(
     };
 
     if let (Ok(contract_source), Ok(metadata_json)) = (contract_source, metadata_json) {
-        let metadata: ContractMetadata = serde_json::from_str(&metadata_json)
-            .map_err(|e| format!("Unable to parse metadata file: {e}"))?;
-
-        return Ok((
-            contract_source,
-            metadata.epoch,
-            metadata.clarity_version,
-            contract_location,
-        ));
+        // Writes aren't atomic: torn metadata is a cache miss.
+        match serde_json::from_str::<ContractMetadata>(&metadata_json) {
+            Ok(metadata) => {
+                return Ok((
+                    contract_source,
+                    metadata.epoch,
+                    metadata.clarity_version,
+                    contract_location,
+                ))
+            }
+            Err(e) => ueprint!(
+                "warning: refetching {contract_id}, its cached metadata is unreadable: {e}"
+            ),
+        }
     }
 
     let is_mainnet = StacksAddress::from_string(&contract_deployer)
@@ -410,5 +416,43 @@ mod tests {
         assert_eq!(clarity_version2, ClarityVersion::Clarity3);
         mock.assert_async().await;
         epochs_mock.assert_async().await;
+    }
+
+    #[tokio::test]
+    async fn torn_cached_metadata_is_refetched() {
+        let mut server = Server::new_async().await;
+        let mock = server
+            .mock("GET", contract_path().as_str())
+            .with_body(contract_body())
+            .expect(1)
+            .create_async()
+            .await;
+        let _epochs = mock_epochs(&mut server).await;
+        let cache_dir = tempfile::tempdir().unwrap();
+        let cached = |extension: &str| {
+            cache_dir
+                .path()
+                .join("requirements")
+                .join(format!("{TEST_DEPLOYER}.{TEST_CONTRACT_NAME}.{extension}"))
+        };
+        paths::write_content(&cached("clar"), b"(stale").unwrap();
+        paths::write_content(&cached("json"), br#"{"epoch":"#).unwrap();
+        let contract_id =
+            QualifiedContractIdentifier::parse(&format!("{TEST_DEPLOYER}.{TEST_CONTRACT_NAME}"))
+                .unwrap();
+
+        let (source, ..) = retrieve_contract(
+            &contract_id,
+            cache_dir.path(),
+            &None,
+            Some(&server.url()),
+            &mut EpochSchedules::default(),
+            &mut fetcher(),
+        )
+        .await
+        .unwrap();
+
+        mock.assert_async().await;
+        assert_eq!(source, TEST_SOURCE);
     }
 }
