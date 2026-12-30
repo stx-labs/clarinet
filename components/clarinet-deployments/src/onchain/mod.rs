@@ -31,8 +31,8 @@ mod bitcoin_deployment;
 
 use crate::source_remap::{qualify_remapped_relative_references, remap_contract_ids};
 use crate::types::{
-    planned_batch_epoch, remap_principal_pairs, ContractRemaps, DeploymentSpecification, EpochSpec,
-    RequirementPublishSpecification, TransactionSpecification,
+    planned_batch_epoch, remap_principal_pairs, ContractCallSpecification, ContractRemaps,
+    DeploymentSpecification, EpochSpec, RequirementPublishSpecification, TransactionSpecification,
 };
 
 /// Contract-ID remappings keyed by the identifier they replace, so a later
@@ -311,6 +311,7 @@ fn public_network_epoch(
                 TransactionSpecification::ContractPublish(_)
                     | TransactionSpecification::RequirementPublish(_)
                     | TransactionSpecification::StxTransfer(_)
+                    | TransactionSpecification::ContractCall(_)
             )
         })
     });
@@ -350,6 +351,60 @@ fn devnet_epoch(config: &DevnetConfig, height: u64) -> StacksEpochId {
         .unwrap_or(StacksEpochId::Epoch20)
 }
 
+/// Evaluates contract-call parameters at the epoch their batch targets.
+///
+/// A session is costly to build, so it is only built when there is a parameter
+/// to evaluate, and kept until the epoch changes.
+#[derive(Default)]
+struct ParametersEvaluator {
+    session: Option<(StacksEpochId, Session)>,
+}
+
+impl ParametersEvaluator {
+    fn evaluate(
+        &mut self,
+        tx: &ContractCallSpecification,
+        epoch: StacksEpochId,
+    ) -> Result<Vec<Value>, String> {
+        tx.parameters
+            .iter()
+            .map(|parameter| {
+                let execution = self
+                    .session_at(epoch)
+                    .eval(parameter.clone(), false)
+                    .map_err(|_| {
+                        format!(
+                            "unable to process contract-call {}::{}: argument {parameter} invalid",
+                            tx.contract_id, tx.method
+                        )
+                    })?;
+                match execution.into_inner().result {
+                    EvaluationResult::Snippet(result) => Ok(result.result),
+                    EvaluationResult::Contract(_) => {
+                        unreachable!("Contract result from snippet")
+                    }
+                }
+            })
+            .collect()
+    }
+
+    fn session_at(&mut self, epoch: StacksEpochId) -> &mut Session {
+        // An epoch can't be rolled back, and plans don't have to order their batches.
+        let session = self
+            .session
+            .take()
+            .filter(|(session_epoch, _)| *session_epoch == epoch)
+            .unwrap_or_else(|| {
+                let settings = SessionSettings {
+                    epoch_id: Some(epoch),
+                    ..Default::default()
+                };
+                (epoch, Session::new(settings))
+            });
+        &mut self.session.insert(session).1
+    }
+}
+
 pub fn update_deployment_costs(
     deployment: &mut DeploymentSpecification,
     priority: usize,
@@ -359,7 +414,7 @@ pub fn update_deployment_costs(
         .as_ref()
         .expect("unable to get stacks node rcp address");
     let stacks_rpc = StacksRpc::new(stacks_node_url);
-    let mut session = Session::new(SessionSettings::default());
+    let mut parameters_evaluator = ParametersEvaluator::default();
     let live_epoch = public_network_epoch(deployment, &stacks_rpc)?;
 
     for batch_spec in deployment.plan.batches.iter_mut() {
@@ -384,17 +439,7 @@ pub fn update_deployment_costs(
                     };
                 }
                 TransactionSpecification::ContractCall(tx) => {
-                    let function_args = tx
-                        .parameters
-                        .iter()
-                        .map(|value| {
-                            let annotated = session.eval(value.to_string(), false).unwrap();
-                            match annotated.into_inner().result {
-                                EvaluationResult::Snippet(result) => result.result,
-                                _ => unreachable!("Contract result from snippet"),
-                            }
-                        })
-                        .collect::<Vec<_>>();
+                    let function_args = parameters_evaluator.evaluate(tx, epoch)?;
 
                     let transaction_payload =
                         TransactionPayload::ContractCall(TransactionContractCall {
@@ -585,8 +630,7 @@ fn encode_transactions(
         .map(|account| (account.btc_address.as_str(), account))
         .collect();
     let mut cached_nonces = BTreeMap::new();
-    // Only needed to coerce contract-call arguments, and costly to build.
-    let mut session: Option<Session> = None;
+    let mut parameters_evaluator = ParametersEvaluator::default();
     let mut contracts_ids_to_remap = initial_contract_ids_to_remap(deployment);
     let mut batches = VecDeque::new();
     let mut next_index = 0;
@@ -672,25 +716,7 @@ fn encode_transactions(
                     let nonce = next_nonce(&mut cached_nonces, stacks_rpc, &issuer_address)?;
                     let account = stx_accounts_lookup.get(issuer_address.as_str()).unwrap();
 
-                    let session =
-                        session.get_or_insert_with(|| Session::new(SessionSettings::default()));
-                    let function_args = tx
-                        .parameters
-                        .iter()
-                        .map(|value| {
-                            let execution =
-                                session.eval(value.to_string(), false).map_err(|_| {
-                                    format!(
-                                    "unable to process contract-call {}::{}: argument {} invalid",
-                                    tx.contract_id, tx.method, value
-                                )
-                                })?;
-                            match execution.into_inner().result {
-                                EvaluationResult::Snippet(result) => Ok(result.result),
-                                _ => unreachable!("Contract result from snippet"),
-                            }
-                        })
-                        .collect::<Result<Vec<_>, String>>()?;
+                    let function_args = parameters_evaluator.evaluate(tx, epoch.into())?;
 
                     let transaction = encode_contract_call(
                         &tx.contract_id,
@@ -1600,6 +1626,124 @@ mod tests {
         let argument = format!("'{TEST_DEPLOYER}.{}", "a".repeat(41));
         let error = encode(StacksEpochId::Epoch41, call(40, vec![argument]), 1).unwrap_err();
         assert!(error.contains("invalid"), "{error}");
+    }
+
+    /// Needs Clarity 2 or later.
+    const CLARITY_2_PARAMETER: &str =
+        "(unwrap-panic (principal-construct? 0x1a 0x0102030405060708090a0b0c0d0e0f1011121314))";
+
+    fn call_batch(epoch: EpochSpec, parameter: &str) -> TransactionsBatchSpecification {
+        TransactionsBatchSpecification {
+            id: 0,
+            epoch: Some(epoch),
+            transactions: vec![TransactionSpecification::ContractCall(
+                crate::types::ContractCallSpecification {
+                    contract_id: QualifiedContractIdentifier::parse(&format!(
+                        "{TEST_DEPLOYER}.counter"
+                    ))
+                    .unwrap(),
+                    expected_sender: PrincipalData::parse_standard_principal(TEST_DEPLOYER)
+                        .unwrap(),
+                    method: "set-owner".try_into().unwrap(),
+                    parameters: vec![parameter.into()],
+                    cost: 0,
+                    anchor_block_only: true,
+                },
+            )],
+        }
+    }
+
+    fn encode_call_arguments(
+        deployment: &DeploymentSpecification,
+        server: &mut mockito::Server,
+    ) -> Result<Vec<Value>, String> {
+        let _nonce = server
+            .mock("GET", mockito::Matcher::Regex("/v2/accounts/.*".into()))
+            .with_header("content-type", "application/json")
+            .with_body(r#"{"balance":"0","nonce":0,"balance_proof":"","nonce_proof":""}"#)
+            .create();
+        let (events, _) = std::sync::mpsc::channel();
+        let batches = encode_transactions(
+            deployment,
+            &test_network_manifest(),
+            &StacksRpc::new(&server.url()),
+            "http://localhost:18443",
+            &events,
+        )?;
+        let arguments = batches
+            .into_iter()
+            .flat_map(|(_, trackers)| trackers)
+            .flat_map(|tracker| match tracker.status {
+                TransactionStatus::Encoded(tx, _) => match tx.payload {
+                    TransactionPayload::ContractCall(call) => call.function_args,
+                    payload => panic!("not a contract call: {payload:?}"),
+                },
+                _ => panic!("call was not encoded"),
+            })
+            .collect();
+        Ok(arguments)
+    }
+
+    fn constructed_principal() -> Value {
+        let bytes = std::array::from_fn(|i| i as u8 + 1);
+        Value::from(PrincipalData::Standard(
+            StandardPrincipalData::new(26, bytes).unwrap(),
+        ))
+    }
+
+    #[test]
+    fn evaluates_call_parameters_at_the_live_epoch_of_public_networks() {
+        let mut server = mockito::Server::new();
+        mock_node(&mut server, StacksEpochId::Epoch40);
+        let fees = server
+            .mock("POST", "/v2/fees/transaction")
+            .with_header("content-type", "application/json")
+            .with_body(r#"{"estimations":[{"fee":123}]}"#)
+            .expect(1)
+            .create();
+        let mut deployment = deployment_with_remaps(StacksNetwork::Testnet, None);
+        deployment.stacks_node = Some(server.url());
+        // A saved plan cannot choose an epoch older than the live node.
+        deployment.plan.batches = vec![call_batch(EpochSpec::Epoch2_05, CLARITY_2_PARAMETER)];
+
+        update_deployment_costs(&mut deployment, 0).unwrap();
+        fees.assert();
+        let arguments = encode_call_arguments(&deployment, &mut server).unwrap();
+        assert_eq!(arguments, [constructed_principal()]);
+    }
+
+    #[test]
+    fn evaluates_call_parameters_at_each_devnet_batch_epoch() {
+        let mut server = mockito::Server::new();
+        mock_node(&mut server, StacksEpochId::Epoch20);
+        let mut deployment = deployment_with_remaps(StacksNetwork::Devnet, None);
+        // `block-height` was removed in Clarity 3, so the last batch can't reuse the first's epoch.
+        deployment.plan.batches = vec![
+            call_batch(EpochSpec::Epoch3_0, CLARITY_2_PARAMETER),
+            call_batch(EpochSpec::Epoch2_05, "(is-eq block-height block-height)"),
+        ];
+
+        let arguments = encode_call_arguments(&deployment, &mut server).unwrap();
+        assert_eq!(arguments, [constructed_principal(), Value::Bool(true)]);
+    }
+
+    #[test]
+    fn reports_invalid_call_parameters() {
+        let mut server = mockito::Server::new();
+        mock_node(&mut server, StacksEpochId::Epoch40);
+        let mut deployment = deployment_with_remaps(StacksNetwork::Testnet, None);
+        deployment.stacks_node = Some(server.url());
+        deployment.plan.batches = vec![call_batch(EpochSpec::Epoch4_0, "(not-a-function)")];
+
+        for error in [
+            update_deployment_costs(&mut deployment, 0).unwrap_err(),
+            encode_call_arguments(&deployment, &mut server).unwrap_err(),
+        ] {
+            assert!(
+                error.contains("counter::set-owner: argument (not-a-function) invalid"),
+                "{error}"
+            );
+        }
     }
 
     fn requirement_deployment(
