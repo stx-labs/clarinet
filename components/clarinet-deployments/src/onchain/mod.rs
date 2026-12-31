@@ -1187,7 +1187,7 @@ pub fn get_initial_transactions_trackers(
 #[cfg(test)]
 mod tests {
     use clarity_repl::repl::boot::{BOOT_MAINNET_ADDRESS, BOOT_TESTNET_ADDRESS};
-    use stacks_rpc_client::rpc_client::{NodeInfo, PoxInfo};
+    use stacks_rpc_client::rpc_client::{NodeInfo, PoxInfo, SINGLE_SIG_TX_OVERHEAD_LEN};
 
     use super::*;
     use crate::types::{ContractPublishSpecification, TransactionsBatchSpecification};
@@ -1396,13 +1396,16 @@ mod tests {
                 },
                 wire_version,
             );
-            let expected_hex = clarity::util::hash::to_hex(&expected.serialize_to_vec());
+            let expected_bytes = expected.serialize_to_vec();
+            let expected_hex = clarity::util::hash::to_hex(&expected_bytes);
+            let expected_len = expected_bytes.len() as u64 + SINGLE_SIG_TX_OVERHEAD_LEN;
             let fees = server
                 .mock("POST", "/v2/fees/transaction")
                 .match_request(move |request| {
                     let body: serde_json::Value =
                         serde_json::from_slice(request.body().unwrap()).unwrap();
                     body["transaction_payload"] == expected_hex
+                        && body["estimated_len"] == expected_len
                 })
                 .with_header("content-type", "application/json")
                 .with_body(r#"{"estimations":[{"fee":123}]}"#)
@@ -1469,6 +1472,8 @@ mod tests {
                     .unwrap();
             assert_eq!(decoded.payload, expected);
             assert_eq!(decoded.get_tx_fee(), 123);
+            // The node checks the fee against the length of the signed transaction.
+            assert_eq!(tx.serialize_to_vec().len() as u64, expected_len);
             fees.assert();
             pox.assert();
         }

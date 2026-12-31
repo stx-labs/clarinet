@@ -37,6 +37,11 @@ impl std::fmt::Display for RpcError {
     }
 }
 
+/// Serialized length of everything but the payload in a single-signature, non-sponsored
+/// transaction: version (1), chain id (4), auth type (1), spending condition (103), anchor
+/// mode (1), post-condition mode (1) and an empty post-condition list (4).
+pub const SINGLE_SIG_TX_OVERHEAD_LEN: u64 = 115;
+
 pub struct StacksRpc {
     pub url: String,
     pub client: Client,
@@ -147,7 +152,13 @@ impl StacksRpc {
         priority: usize,
     ) -> Result<u64, RpcError> {
         let tx = transaction_payload.serialize_to_vec();
-        let payload = json!({ "transaction_payload": to_hex(&tx) });
+        // Without `estimated_len`, the node takes the payload for the whole transaction, and its
+        // lowest estimate is then below the minimum fee it accepts (1 uSTX per byte).
+        let estimated_len = tx.len() as u64 + SINGLE_SIG_TX_OVERHEAD_LEN;
+        let payload = json!({
+            "transaction_payload": to_hex(&tx),
+            "estimated_len": estimated_len,
+        });
         let path = format!("{}/v2/fees/transaction", self.url);
         let res: FeeEstimationReport = self.client.post(path).json(&payload).send()?.json()?;
 
